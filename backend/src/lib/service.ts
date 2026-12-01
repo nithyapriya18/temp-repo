@@ -1,0 +1,78 @@
+// Database-backed views: the day board, a month grid, salaries. All rules live in rules.ts.
+import type { Business, User } from '@prisma/client';
+import { prisma } from './db.js';
+import { computePay, datesOfMonth, dayStatus, todayIst, type DayStatus } from './rules.js';
+
+export async function business(id: string) {
+  return prisma.business.findUniqueOrThrow({ where: { id } });
+}
+
+/** Every active staff member's status for one date, with their punches. */
+export async function dayBoard(b: Business, date: string) {
+  const [staff, punches, marks] = await Promise.all([
+    prisma.user.findMany({ where: { businessId: b.id, active: true, role: 'Staff' }, orderBy: { name: 'asc' } }),
+    prisma.punch.findMany({ where: { businessId: b.id, date } }),
+    prisma.dayMark.findMany({ where: { businessId: b.id, date } }),
+  ]);
+  const today = todayIst();
+  return staff.map((u) => {
+    const mine = punches.filter((p) => p.userId === u.id);
+    const timeIn = mine.find((p) => p.kind === 'In')?.time ?? null;
+    const mark = marks.find((m) => m.userId === u.id);
+    return {
+      id: u.id, name: u.name, designation: u.designation, mobile: u.mobile,
+      timeIn, lateReason: mine.find((p) => p.kind === 'In')?.lateReason ?? null,
+      punches: Object.fromEntries(mine.map((p) => [p.kind, p.time])),
+      status: dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: b.shiftStart, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status }),
+      markedByOwner: Boolean(mark), note: mark?.note ?? null,
+    };
+  });
+}
+
+/** Status of each day of a month for some users. */
+export async function monthDays(b: Business, users: User[], month: string) {
+  const dates = datesOfMonth(month);
+  const ids = users.map((u) => u.id);
+  const [punches, marks] = await Promise.all([
+    prisma.punch.findMany({ where: { userId: { in: ids }, kind: 'In', date: { gte: dates[0], lte: dates.at(-1)! } } }),
+    prisma.dayMark.findMany({ where: { userId: { in: ids }, date: { gte: dates[0], lte: dates.at(-1)! } } }),
+  ]);
+  const today = todayIst();
+  const out = new Map<string, { date: string; status: DayStatus }[]>();
+  for (const u of users) {
+    out.set(u.id, dates.map((date) => ({
+      date,
+      status: u.joiningDate && date < u.joiningDate ? 'Off'
+        : dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: b.shiftStart, graceMinutes: b.graceMinutes,
+          timeIn: punches.find((p) => p.userId === u.id && p.date === date)?.time, mark: marks.find((m) => m.userId === u.id && m.date === date)?.status }),
+    })));
+  }
+  return out;
+}
+
+/** Paid leave left at the start of a month: the yearly allowance minus leave marked earlier in the same year. */
+async function leaveLeft(b: Business, userId: string, month: string) {
+  const used = await prisma.dayMark.count({ where: { userId, status: 'Leave', date: { gte: `${month.slice(0, 4)}-01-01`, lt: `${month}-01` } } });
+  return Math.max(0, b.paidLeavePerYear - used);
+}
+
+export async function payFor(b: Business, u: User, month: string, days: { date: string; status: DayStatus }[]) {
+  return computePay({ monthlyMinor: u.monthlySalaryMinor ?? 0, month, days, paidLeaveLeft: await leaveLeft(b, u.id, month), joiningDate: u.joiningDate }, todayIst());
+}
+
+/** Salaries for a month: released payslips stay as they were; everyone else is worked out from attendance now. */
+export async function salaries(b: Business, month: string) {
+  const last = datesOfMonth(month).at(-1)!;
+  // Only people employed in that month (joined on or before its last day).
+  const users = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff', active: true, monthlySalaryMinor: { not: null }, OR: [{ joiningDate: null }, { joiningDate: { lte: last } }] }, orderBy: { name: 'asc' } });
+  const [days, slips] = await Promise.all([monthDays(b, users, month), prisma.payslip.findMany({ where: { businessId: b.id, month } })]);
+  const rows = [];
+  for (const u of users) {
+    const slip = slips.find((s) => s.userId === u.id && s.status === 'Released');
+    const pay = slip ?? (await payFor(b, u, month, days.get(u.id)!));
+    rows.push({ userId: u.id, name: u.name, mobile: u.mobile, monthlyMinor: u.monthlySalaryMinor!, released: Boolean(slip), payslipId: slip?.id ?? null,
+      grossMinor: pay.grossMinor, workingDays: pay.workingDays, paidDays: pay.paidDays, unpaidDays: pay.unpaidDays,
+      unpaidDeductionMinor: pay.unpaidDeductionMinor, professionalTaxMinor: pay.professionalTaxMinor, netMinor: pay.netMinor });
+  }
+  return rows;
+}

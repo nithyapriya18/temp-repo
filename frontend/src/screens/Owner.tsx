@@ -1,0 +1,300 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { Me } from '../App';
+import { api, dayName, LABEL, monthName, readLocation, rupees, short } from '../api';
+import { copy, Icon, Sheet, ThemeSwitch } from '../ui';
+
+type Status = 'Present' | 'Late' | 'Leave' | 'Absent' | 'Off' | 'NotYet';
+interface Person { id: string; name: string; designation: string | null; mobile: string; timeIn: string | null; lateReason: string | null; status: Status; markedByOwner: boolean; note: string | null; punches: Record<string, string> }
+
+const shiftDate = (iso: string, days: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
+const shiftMonth = (m: string, n: number) => { const d = new Date(`${m}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
+
+function useLoad<T>(path: string) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState('');
+  const load = useCallback(() => api<T>(path).then((d) => { setData(d); setError(''); }).catch((e) => setError(e.message)), [path]);
+  useEffect(() => { load(); }, [load]);
+  return { data, error, load };
+}
+
+function MarkSheet({ person, date, onClose, onSaved }: { person: Person; date: string; onClose: () => void; onSaved: () => void }) {
+  const [error, setError] = useState('');
+  const save = async (status: string) => {
+    try { await api('/owner/marks', { userId: person.id, date, status }); onSaved(); onClose(); } catch (e) { setError((e as Error).message); }
+  };
+  return (
+    <Sheet title={person.name} onClose={onClose}>
+      <p className="meta" style={{ margin: 0 }}>{dayName(date)}{person.timeIn ? ` · punched in at ${short(person.timeIn)}` : ' · no punch'}{person.lateReason ? ` · said: ${person.lateReason}` : ''}</p>
+      <div className="choices">
+        {(['Present', 'Late', 'Leave', 'Absent', 'Off'] as const).map((s) => <button key={s} className="choice" aria-pressed={person.status === s} onClick={() => save(s)}>{LABEL[s]}</button>)}
+      </div>
+      {person.markedByOwner && <button className="link" onClick={() => save('Clear')}>Remove my mark and go by the punch</button>}
+      <p className="meta" style={{ margin: 0 }}>Your mark is saved with your name and wins over the punch. It changes this month’s salary.</p>
+      {error && <div className="error">{error}</div>}
+    </Sheet>
+  );
+}
+
+export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
+  const [date, setDate] = useState<string | null>(null);
+  const { data, error, load } = useLoad<{ date: string; today: string; now: string; shiftStart: string; lateAfter: string; people: Person[] }>(`/owner/today${date ? `?date=${date}` : ''}`);
+  const [open, setOpen] = useState<Person | null>(null);
+  if (error) return <div className="error">{error}</div>;
+  if (!data) return <p className="meta">Loading…</p>;
+  const by = (s: Status) => data.people.filter((p) => p.status === s);
+  const missing = by('NotYet');
+  const isToday = data.date === data.today;
+  const pastCutoff = !isToday || data.now > data.lateAfter;
+  const b = me.business!;
+
+  return <>
+    <div className="top">
+      <div><div className="meta">{me.business!.name}</div><h1>{isToday ? 'Today' : dayName(data.date)}</h1></div>
+      <div className="row" style={{ gap: 6 }}>
+        <button className="icon-btn" aria-label="Day before" onClick={() => setDate(shiftDate(data.date, -1))}><Icon name="back" /></button>
+        <button className="icon-btn" aria-label="Next day" disabled={isToday} onClick={() => setDate(shiftDate(data.date, 1))}><Icon name="next" /></button>
+      </div>
+    </div>
+    {!b.hasLocation && <div className="error">Set your shop’s location so staff can punch in. <button className="link" style={{ color: 'inherit' }} onClick={() => go('settings')}>Open Settings</button></div>}
+    {data.people.length === 0 && <div className="card stack"><h2>Add your staff</h2><p className="meta" style={{ margin: 0 }}>Each person signs in on their own phone with their mobile number.</p><button className="btn" onClick={() => go('staff')}>Add staff</button></div>}
+
+    {isToday && pastCutoff && missing.length > 0 && (
+      <div className="card stack" style={{ background: 'var(--bad-bg)', borderColor: 'transparent' }}>
+        <div style={{ fontWeight: 700, color: 'var(--bad)', fontSize: 14 }}>Not in yet · {missing.length}</div>
+        {missing.map((p) => (
+          <div key={p.id} className="row" style={{ background: 'var(--card)', borderRadius: 16, padding: 12 }}>
+            <div className="grow"><div style={{ fontWeight: 700 }}>{p.name}</div><div className="meta">Late after {short(data.lateAfter)} · {p.mobile}</div></div>
+            <button className="btn small" onClick={() => setOpen(p)}>Mark</button>
+          </div>
+        ))}
+      </div>
+    )}
+
+    <div className="counts">
+      {(['Present', 'Late', 'Leave', isToday ? 'NotYet' : 'Absent'] as const).map((s) => (
+        <div key={s} className={`count s-${s === 'NotYet' && !pastCutoff ? 'Off' : s}`}><b className="num">{by(s).length}</b><span>{s === 'NotYet' && !pastCutoff ? `Due by ${short(data.lateAfter)}` : LABEL[s]}</span></div>
+      ))}
+    </div>
+
+    {data.people.length > 0 && (
+      <div className="card" style={{ padding: '4px 14px' }}>
+        <div className="reg-row label" style={{ minHeight: 40, cursor: 'default' }}><span>Name</span><span>In at</span><span style={{ textAlign: 'right' }}>Mark</span></div>
+        {data.people.map((p) => (
+          <button key={p.id} className="reg-row" onClick={() => setOpen(p)}>
+            <span className="grow"><span style={{ display: 'block', fontWeight: 600 }}>{p.name}</span><span className="meta">{p.lateReason ? `Said: ${p.lateReason}` : p.designation ?? ''}{p.markedByOwner ? ' · marked by you' : ''}</span></span>
+            <span className="num meta">{short(p.timeIn)}</span>
+            <span className={`pill s-${p.status === 'NotYet' && !pastCutoff ? 'Off' : p.status}`}>{p.status === 'NotYet' && !pastCutoff ? 'Not yet' : LABEL[p.status]}</span>
+          </button>
+        ))}
+      </div>
+    )}
+    {open && <MarkSheet person={open} date={data.date} onClose={() => setOpen(null)} onSaved={load} />}
+  </>;
+}
+
+export function OwnerMonth() {
+  const [month, setMonth] = useState<string | null>(null);
+  const { data, error } = useLoad<{ month: string; people: { id: string; name: string; days: { date: string; status: Status }[] }[] }>(`/owner/month${month ? `?month=${month}` : ''}`);
+  if (error) return <div className="error">{error}</div>;
+  if (!data) return <p className="meta">Loading…</p>;
+  const days = data.people[0]?.days ?? [];
+  return <>
+    <div className="top">
+      <h1>{monthName(data.month)}</h1>
+      <div className="row" style={{ gap: 6 }}>
+        <button className="icon-btn" aria-label="Month before" onClick={() => setMonth(shiftMonth(data.month, -1))}><Icon name="back" /></button>
+        <button className="icon-btn" aria-label="Next month" onClick={() => setMonth(shiftMonth(data.month, 1))}><Icon name="next" /></button>
+      </div>
+    </div>
+    <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+      {(['Present', 'Late', 'Leave', 'Absent', 'Off'] as const).map((s) => <span key={s} className={`pill s-${s}`}>{LABEL[s]}</span>)}
+    </div>
+    <div className="card grid-wrap" style={{ padding: 10 }}>
+      <table className="mgrid">
+        <thead><tr><th />{days.map((d) => <th key={d.date}>{Number(d.date.slice(8))}</th>)}<th>Days</th></tr></thead>
+        <tbody>
+          {data.people.map((p) => (
+            <tr key={p.id}>
+              <td className="n">{p.name.split(' ')[0]}</td>
+              {p.days.map((d) => <td key={d.date} className={`d s-${d.status === 'NotYet' ? 'Off' : d.status}`} title={`${p.name}, ${d.date}: ${LABEL[d.status]}`} />)}
+              <td className="num" style={{ paddingLeft: 6 }}>{p.days.filter((d) => d.status === 'Present' || d.status === 'Late').length}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+    <p className="meta" style={{ margin: 0 }}>To change a day, open Today, go back to that date with the arrows, and tap the name.</p>
+  </>;
+}
+
+interface SalaryRow { userId: string; name: string; mobile: string; monthlyMinor: number; released: boolean; payslipId: string | null; netMinor: number; paidDays: number; unpaidDays: number; unpaidDeductionMinor: number; professionalTaxMinor: number }
+
+export function OwnerSalaries() {
+  const [month, setMonth] = useState<string | null>(null);
+  const { data, error, load } = useLoad<{ month: string; finished: boolean; businessName: string; rows: SalaryRow[]; totalMinor: number }>(`/owner/salaries${month ? `?month=${month}` : ''}`);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  useEffect(() => { if (data && !month && !data.finished) setMonth(shiftMonth(data.month, -1)); }, [data, month]);
+  if (error) return <div className="error">{error}</div>;
+  if (!data) return <p className="meta">Loading…</p>;
+  const release = async (ids: string[]) => {
+    setErr(''); setMsg('');
+    try { const r = await api<{ released: number }>('/owner/salaries/release', { month: data.month, userIds: ids }); setMsg(`${r.released} payslip${r.released === 1 ? '' : 's'} saved. Staff can see them under My pay.`); load(); } catch (e) { setErr((e as Error).message); }
+  };
+  const waText = (r: SalaryRow) => encodeURIComponent(`Hello ${r.name.split(' ')[0]}, your ${monthName(data.month)} salary from ${data.businessName} is ${rupees(r.netMinor)} (${r.paidDays} paid days${r.unpaidDays ? `, ${r.unpaidDays} unpaid` : ''}). Your payslip is in Roll Call under My pay.`);
+  const pending = data.rows.filter((r) => !r.released);
+  return <>
+    <div className="band stack" style={{ gap: 6, marginTop: -16 }}>
+      <div style={{ height: 10 }} />
+      <div className="row">
+        <span className="grow" style={{ fontSize: 13, opacity: .85 }}>{monthName(data.month)} salaries · {data.rows.length} staff</span>
+        <button className="icon-btn" style={{ background: 'transparent', color: 'inherit' }} aria-label="Month before" onClick={() => setMonth(shiftMonth(data.month, -1))}><Icon name="back" /></button>
+        <button className="icon-btn" style={{ background: 'transparent', color: 'inherit' }} aria-label="Next month" onClick={() => setMonth(shiftMonth(data.month, 1))}><Icon name="next" /></button>
+      </div>
+      <div className="big-money">{rupees(data.totalMinor)}</div>
+      <div style={{ fontSize: 13, opacity: .85 }}>{data.finished ? `${data.rows.length - pending.length} of ${data.rows.length} payslips saved` : 'Month not over yet: figures so far'}</div>
+    </div>
+    {msg && <div className="okmsg">{msg}</div>}
+    {err && <div className="error">{err}</div>}
+    {data.rows.length === 0 && <p className="meta">Add a monthly salary to each person under Staff to see salaries here.</p>}
+    {data.rows.map((r) => (
+      <div key={r.userId} className="card row" style={{ padding: 12 }}>
+        <div className="grow">
+          <div style={{ fontWeight: 600 }}>{r.name}</div>
+          <div className="meta">{r.paidDays} days paid{r.unpaidDays ? <> · <span style={{ whiteSpace: 'nowrap' }}>{r.unpaidDays} unpaid (−{rupees(r.unpaidDeductionMinor)})</span></> : null}{r.professionalTaxMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PT −{rupees(r.professionalTaxMinor)}</span></> : null}</div>
+        </div>
+        <div style={{ textAlign: 'right' }}>
+          <div className="num" style={{ fontWeight: 700 }}>{rupees(r.netMinor)}</div>
+          {r.released && r.payslipId && <a className="meta" href={`/api/owner/payslips/${r.payslipId}.pdf`} target="_blank" rel="noreferrer">PDF</a>}
+        </div>
+        {data.finished && (r.released
+          ? <a className="btn small soft" href={`https://wa.me/91${r.mobile}?text=${waText(r)}`} target="_blank" rel="noreferrer" aria-label={`Tell ${r.name} on WhatsApp`} style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}>WhatsApp</a>
+          : <button className="btn small" onClick={() => release([r.userId])}>Save</button>)}
+      </div>
+    ))}
+    {data.finished && pending.length > 0 && <button className="btn" onClick={() => release(pending.map((r) => r.userId))}>Save all {pending.length} payslips</button>}
+    {data.finished && <p className="meta" style={{ margin: 0 }}>Saving a payslip fixes that month for the person: its days can’t change after. WhatsApp opens a ready message for you to send.</p>}
+  </>;
+}
+
+interface StaffRow { id: string; name: string; mobile: string; designation: string | null; monthlySalaryMinor: number | null; joiningDate: string | null; active: boolean; mustChangePassword: boolean }
+
+export function OwnerStaff() {
+  const { data, error, load } = useLoad<{ people: StaffRow[] }>('/owner/staff');
+  const [editing, setEditing] = useState<StaffRow | 'new' | null>(null);
+  const [issued, setIssued] = useState<{ name: string; mobile: string; tempPassword: string } | null>(null);
+  if (error) return <div className="error">{error}</div>;
+  if (!data) return <p className="meta">Loading…</p>;
+  return <>
+    <div className="top"><h1>Staff</h1><button className="btn small" onClick={() => setEditing('new')}>Add person</button></div>
+    {data.people.length === 0 && <p className="meta">Nobody yet. Add each person with their mobile number; they sign in on their own phone.</p>}
+    {data.people.map((p) => (
+      <button key={p.id} className="card row" style={{ textAlign: 'left', opacity: p.active ? 1 : .55 }} onClick={() => setEditing(p)}>
+        <div className="grow"><div style={{ fontWeight: 600 }}>{p.name}</div><div className="meta">{p.designation ?? 'No role'} · {p.mobile}{p.mustChangePassword ? ' · hasn’t signed in yet' : ''}{p.active ? '' : ' · left'}</div></div>
+        <span className="num">{p.monthlySalaryMinor != null ? rupees(p.monthlySalaryMinor) : 'No salary'}</span>
+      </button>
+    ))}
+    {editing && <StaffForm person={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={(i) => { setEditing(null); if (i) setIssued(i); load(); }} />}
+    {issued && (
+      <Sheet title={`Give ${issued.name.split(' ')[0]} this sign-in`} onClose={() => setIssued(null)}>
+        <div className="card stack">
+          <div><div className="meta">Mobile</div><div className="num" style={{ fontSize: 20 }}>{issued.mobile}</div></div>
+          <div><div className="meta">One-time password</div><div className="num" style={{ fontSize: 28, letterSpacing: '.08em', userSelect: 'all' }}>{issued.tempPassword}</div></div>
+        </div>
+        <p className="meta" style={{ margin: 0 }}>Read it out or send it. It works once: they choose their own password at first sign-in, and you won’t see this one again.</p>
+        <button className="btn" onClick={() => copy(`Roll Call sign-in for ${issued.name}: mobile ${issued.mobile}, one-time password ${issued.tempPassword}. Open: ${location.origin}`)}>Copy message</button>
+      </Sheet>
+    )}
+  </>;
+}
+
+function StaffForm({ person, onClose, onSaved }: { person: StaffRow | null; onClose: () => void; onSaved: (issued?: { name: string; mobile: string; tempPassword: string }) => void }) {
+  const [f, setF] = useState({ name: person?.name ?? '', mobile: person?.mobile ?? '', designation: person?.designation ?? '', salary: person?.monthlySalaryMinor != null ? String(person.monthlySalaryMinor / 100) : '', joiningDate: person?.joiningDate ?? '' });
+  const [error, setError] = useState('');
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
+  const body = () => ({ name: f.name, mobile: f.mobile, designation: f.designation || undefined, monthlySalaryRupees: f.salary ? Math.round(Number(f.salary)) : undefined, joiningDate: f.joiningDate || undefined });
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setError('');
+    try {
+      if (person) { await api(`/owner/staff/${person.id}`, body(), 'PATCH'); onSaved(); }
+      else { const r = await api<{ mobile: string; tempPassword: string }>('/owner/staff', body()); onSaved({ name: f.name, ...r }); }
+    } catch (err) { setError((err as Error).message); }
+  };
+  const reset = async () => { try { const r = await api<{ tempPassword: string }>(`/owner/staff/${person!.id}/reset-password`, {}); onSaved({ name: person!.name, mobile: person!.mobile, tempPassword: r.tempPassword }); } catch (err) { setError((err as Error).message); } };
+  const toggle = async () => { try { await api(`/owner/staff/${person!.id}`, { active: !person!.active }, 'PATCH'); onSaved(); } catch (err) { setError((err as Error).message); } };
+  return (
+    <Sheet title={person ? person.name : 'Add a person'} onClose={onClose}>
+      <form className="stack" onSubmit={save}>
+        <label className="field"><span>Name</span><input id="staffName" value={f.name} onChange={set('name')} required /></label>
+        <label className="field"><span>Mobile number (they sign in with it)</span><input id="staffMobile" value={f.mobile} onChange={set('mobile')} inputMode="tel" required /></label>
+        <label className="field"><span>Role (optional)</span><input id="staffRole" value={f.designation} onChange={set('designation')} placeholder="Sales, Cashier, Tailor…" /></label>
+        <label className="field"><span>Monthly salary in rupees</span><input id="staffSalary" value={f.salary} onChange={set('salary')} inputMode="numeric" placeholder="14000" /></label>
+        <label className="field"><span>Joined on</span><input id="staffJoined" type="date" value={f.joiningDate} onChange={set('joiningDate')} /></label>
+        {error && <div className="error">{error}</div>}
+        <button className="btn">{person ? 'Save' : 'Add and get sign-in'}</button>
+        {person && <div className="row" style={{ justifyContent: 'space-between' }}>
+          <button type="button" className="link" onClick={reset}>Reset password</button>
+          <button type="button" className="link" onClick={toggle}>{person.active ? 'Mark as left' : 'Bring back'}</button>
+        </div>}
+      </form>
+    </Sheet>
+  );
+}
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+export function OwnerSettings({ me, onSaved }: { me: Me; onSaved: () => void }) {
+  const b = me.business!;
+  const [f, setF] = useState({ name: b.name, shiftStart: b.shiftStart, graceMinutes: String(b.graceMinutes), weeklyOff: String(b.weeklyOff), radiusMeters: String(b.radiusMeters), paidLeavePerYear: String(b.paidLeavePerYear) });
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setMsg(''); setError('');
+    try { await api('/owner/business', { name: f.name, shiftStart: f.shiftStart, graceMinutes: Number(f.graceMinutes), weeklyOff: Number(f.weeklyOff), radiusMeters: Number(f.radiusMeters), paidLeavePerYear: Number(f.paidLeavePerYear) }, 'PATCH'); setMsg('Saved.'); onSaved(); } catch (err) { setError((err as Error).message); }
+  };
+  const setHere = async () => {
+    setBusy(true); setMsg(''); setError('');
+    try {
+      const pos = await readLocation();
+      if (pos.accuracy > 100) throw new Error(`Your phone’s reading is rough (±${Math.round(pos.accuracy)} m). Stand inside the shop near the door, wait a few seconds and try again.`);
+      await api('/owner/business', { latitude: pos.latitude, longitude: pos.longitude }, 'PATCH');
+      setMsg(`Shop location saved (±${Math.round(pos.accuracy)} m).`); onSaved();
+    } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  };
+  return <>
+    <h1 style={{ paddingTop: 14 }}>Settings</h1>
+    {msg && <div className="okmsg">{msg}</div>}
+    {error && <div className="error">{error}</div>}
+    <div className="card stack">
+      <h2>Shop location</h2>
+      <p className="meta" style={{ margin: 0 }}>{b.hasLocation ? 'Set. Staff can punch within the distance below.' : 'Not set yet. Stand inside your shop and tap the button.'}</p>
+      <button className="btn" disabled={busy} onClick={setHere}>{busy ? 'Reading location…' : b.hasLocation ? 'Set it again from here' : 'I’m at the shop: set it here'}</button>
+    </div>
+    <form className="card stack" onSubmit={save}>
+      <h2>Your shop</h2>
+      <label className="field"><span>Business name</span><input id="bizName" value={f.name} onChange={set('name')} /></label>
+      <div className="row">
+        <label className="field grow"><span>Shift starts</span><input id="shiftStart" type="time" value={f.shiftStart} onChange={set('shiftStart')} /></label>
+        <label className="field grow"><span>Late after (minutes)</span><input id="grace" inputMode="numeric" value={f.graceMinutes} onChange={set('graceMinutes')} /></label>
+      </div>
+      <div className="row">
+        <label className="field grow"><span>Weekly off</span><select id="weeklyOff" value={f.weeklyOff} onChange={set('weeklyOff')}>{DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}</select></label>
+        <label className="field grow"><span>Punch within (metres)</span><input id="radius" inputMode="numeric" value={f.radiusMeters} onChange={set('radiusMeters')} /></label>
+      </div>
+      <label className="field"><span>Paid leave a year (days)</span><input id="paidLeave" inputMode="numeric" value={f.paidLeavePerYear} onChange={set('paidLeavePerYear')} /></label>
+      <button className="btn">Save</button>
+    </form>
+    <div className="card stack">
+      <h2>Look</h2>
+      <ThemeSwitch />
+    </div>
+    <div className="card stack">
+      <h2>Your data</h2>
+      <p className="meta" style={{ margin: 0 }}>Download everything (staff, every punch, your marks, payslips) as one Excel file. It’s yours, any time.</p>
+      <a className="btn soft" href="/api/owner/export.xlsx" style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}>Download Excel</a>
+    </div>
+    <button className="link" onClick={async () => { await api('/auth/logout', {}); location.hash = ''; location.reload(); }}>Sign out</button>
+  </>;
+}

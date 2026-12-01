@@ -1,0 +1,43 @@
+# Roll Call (working name) — living brief
+
+Staff attendance and salary for small Indian businesses (5–50 staff): shops, clinics, restaurants, agencies, small
+factories and offices. Started 1 Dec 2026 at Nithya's ask ("I want a new idea built"); she picked it from three.
+
+## Why (evidence, checked 1 Dec 2026)
+Source: pipeline/00-signals/raw-2026-12-01.md (Apple App Store public reviews, India), 30 one- and two-star reviews of
+PagarBook (Indian staff attendance + salary app), Sep 2025 – Aug 2026. Repeated complaints:
+- **Price and lock-in:** "sold it at discount of 73k and now they are asking 83k for yearly subscription" (4 Feb 2026);
+  "forcing me to take a premium of ₹15,000 ... If I don't take it, my entire data will be lost" (21 Aug 2026).
+- **iPhone broken:** can't add staff, punch buttons disappear, salary structure missing on iOS (Jan–Jun 2026, 6+ reviews).
+- **No support after the sale:** "Sirf sales par focus hai" (12 Mar 2026), "zero support" (Aug 2026), 3+ more.
+- **Staff privacy:** "track your location all of the time, even you punch out" (16 Dec 2025).
+- **Lost history after updates:** "can no longer see my data from the previous months" (4 Aug 2026).
+Market check still to do (competitors and prices: PagarBook, eSSL, Zoho People, Keka, OnTheClock, Khatabook staff):
+UNVERIFIED until the analyst runs.
+
+## What it promises (only what we can keep)
+1. Works the same on iPhone and Android (a web app on the phone; no app store needed to start).
+2. Location checked **only at the moment of punching in**, never tracked after.
+3. Your data is yours: download everything as Excel/PDF any time, including after you stop paying.
+4. One flat yearly price, shown on the website, no "quotation" games. (Price: pricing-agent; not set.)
+5. Salary in two taps at month end: days present, leave, late marks, unpaid days, professional tax, payslip PDF.
+
+## Reused from Montessori Management (Studio NPV's own product)
+staff-attendance (punch-in with distance + accuracy check, corrections, start-time check), staff-hours, leave,
+payroll.service + payslip-pdf, Staff 360. ~3,000 lines. School-only parts (children, parents, vans) are left out.
+
+## Design (Nithya, 1 Dec 2026: "all 4 seem to be different things, I like all 4; for punching, 2 is good")
+Design canvas: https://claude.ai/artifact/5UvfnyjyE7ytvNs3ZFVMSe. The app uses each direction where it fits:
+staff punch = 2 (big button + distance ring); staff day = 3 (timeline); staff pay = 4 (earned so far + payslips);
+owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-mark register; owner salaries = 4.
+
+## Stage
+- 1 Dec: MVP v0.1 built and walked locally (owner + staff, light + dark, 390 px): sign-up, staff with one-time
+  passwords, punch with distance check (location read only on tap), late reasons, lunch/out with a confirm,
+  owner marks (audited, locked once a payslip is saved), month grid, salaries (unpaid days, paid leave allowance,
+  Karnataka PT), payslip PDF, WhatsApp message, Excel export of everything. 17 unit tests on the rules.
+- Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`
+  (owner 9000000001 / demo-pass-123), API `npx tsx --env-file=.env src/server.ts`, app `npx vite --port 5174`.
+- Open: product name (English only), price (pricing-agent), domain, GitHub repo + hosting (needs Vercel Pro:
+  Hobby is non-commercial; Supabase Mumbai free tier pauses after 7 idle days), professional tax for states other
+  than Karnataka, staff-side forgot-password (owner resets today), installable home-screen icon.

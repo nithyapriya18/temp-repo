@@ -1,0 +1,16 @@
+{
+  "name": "roll-call",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Roll Call: staff attendance and salary for small businesses. A Studio NPV product.",
+  "engines": { "node": ">=22" },
+  "workspaces": ["backend", "frontend"],
+  "scripts": {
+    "db": "node backend/scripts/dev-db.mjs",
+    "dev": "concurrently -n db,api,web -c gray,blue,green \"npm run db\" \"npm run dev -w backend\" \"npm run dev -w frontend\"",
+    "build": "npm run build -w backend && npm run build -w frontend",
+    "typecheck": "npm run typecheck -w backend && npm run typecheck -w frontend",
+    "test": "npm test -w backend"
+  },
+  "devDependencies": { "concurrently": "9.2.1" }
+}

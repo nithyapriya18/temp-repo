@@ -1,0 +1,125 @@
+// Roll Call data model (1 Dec 2026). Money is in paise (minor units); dates are India dates "YYYY-MM-DD";
+// times are India time "HH:mm".
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Business {
+  id               String   @id @default(cuid())
+  name             String
+  latitude         Float?
+  longitude        Float?
+  radiusMeters     Int      @default(100)
+  shiftStart       String   @default("09:30")
+  graceMinutes     Int      @default(10)
+  weeklyOff        Int      @default(0) // 0 = Sunday ... 6 = Saturday
+  paidLeavePerYear Int      @default(12)
+  createdAt        DateTime @default(now())
+
+  users    User[]
+  punches  Punch[]
+  marks    DayMark[]
+  payslips Payslip[]
+  events   AuditEvent[]
+}
+
+model User {
+  id                 String    @id @default(cuid())
+  businessId         String
+  role               String    @default("Staff") // Owner | Staff
+  name               String
+  mobile             String    @unique
+  passwordHash       String
+  mustChangePassword Boolean   @default(false)
+  sessionVersion     Int       @default(1)
+  designation        String?
+  monthlySalaryMinor Int?
+  joiningDate        String?
+  active             Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  punches  Punch[]
+  marks    DayMark[]
+  payslips Payslip[]
+
+  @@index([businessId])
+}
+
+model Punch {
+  id             String   @id @default(cuid())
+  businessId     String
+  userId         String
+  date           String
+  kind           String // In | LunchOut | LunchIn | Out
+  time           String
+  distanceMeters Int?
+  accuracyMeters Int?
+  lateReason     String?
+  createdAt      DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date, kind])
+  @@index([businessId, date])
+}
+
+/// The owner's mark for a day; it wins over what the punches say.
+model DayMark {
+  id         String   @id @default(cuid())
+  businessId String
+  userId     String
+  date       String
+  status     String // Present | Late | Leave | Absent | Off
+  note       String?
+  byUserId   String
+  updatedAt  DateTime @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@index([businessId, date])
+}
+
+model Payslip {
+  id                   String    @id @default(cuid())
+  businessId           String
+  userId               String
+  month                String // YYYY-MM
+  grossMinor           Int
+  workingDays          Int
+  paidDays             Float
+  unpaidDays           Float
+  unpaidDeductionMinor Int
+  professionalTaxMinor Int
+  netMinor             Int
+  status               String    @default("Draft") // Draft | Released
+  releasedAt           DateTime?
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, month])
+  @@index([businessId, month])
+}
+
+/// Who changed what: every owner mark, salary release and password reset.
+model AuditEvent {
+  id         String   @id @default(cuid())
+  businessId String
+  byUserId   String
+  action     String
+  detail     String
+  createdAt  DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, createdAt])
+}
