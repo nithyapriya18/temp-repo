@@ -1,0 +1,177 @@
+/* Parcel Proof design tokens.
+   Studio NPV brand (Indigo & Marigold, BRAND.md v2.1), adapted for a phone at a packing table.
+   System fonts only: no CDN, no webfont files. The serif stands in for Instrument Serif.
+   Themes: data-theme="light" | "dark" | "auto" (or no attribute) = Match device.
+   Text pairs are checked for WCAG 2.2 AA (4.5:1 text, 3:1 field borders and bars); the ratios are in SCREENS.md section 9.
+   Port target (Day 3): src/styles/tokens.css in the product repo. Names stay the same. */
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  /* Surfaces */
+  --pp-page: #F4F2EC;          /* Paper */
+  --pp-card: #FFFFFF;
+  --pp-band: #EEEFFA;          /* Indigo wash: header band, totals bar */
+  --pp-warm: #FCE9C2;          /* Turmeric: "Example data" and "Not checked" tags */
+  --pp-footer: #FFFFFF;
+
+  /* Text */
+  --pp-ink: #171A33;
+  --pp-ink-2: #555A78;         /* Slate: hints, labels */
+  --pp-accent: #232C82;        /* Indigo: links, active, big numbers */
+
+  /* Lines */
+  --pp-line: #DDD9CE;          /* decorative dividers only */
+  --pp-field-border: #767B95;  /* inputs and checkboxes, 3:1 or better on card and page */
+
+  /* Buttons */
+  --pp-btn-bg: #232C82;
+  --pp-btn-fg: #FFFFFF;
+  --pp-btn-hover-bg: #F5B53F;
+  --pp-btn-hover-fg: #161B4F;
+
+  /* Focus: indigo ring with a Turmeric halo (BRAND.md section 6) */
+  --pp-focus: #232C82;
+  --pp-focus-halo: #FCE9C2;
+
+  /* Status */
+  --pp-urgent-bg: #FBE1D8;     /* under 48 hours */
+  --pp-urgent-fg: #8F2A12;
+  --pp-ok-bg: #E3F1E6;         /* matches proof */
+  --pp-ok-fg: #1E5B2E;
+  --pp-muted-bg: #ECE9E1;      /* no proof, window closed */
+  --pp-muted-fg: #4A4F6B;
+  --pp-wait-bg: #FCE9C2;       /* more than 48 hours left */
+  --pp-wait-fg: #6A4800;
+  --pp-error: #A3300F;         /* error text on card or page */
+
+  /* Bars (billed vs your weight) */
+  --pp-bar-billed: #C2401E;
+  --pp-bar-proof: #232C82;
+  --pp-bar-track: #ECE9E1;
+
+  /* Pen marks: one per screen. Marigold ring on the "Should bill" number (the signature move) */
+  --pp-pen: #E39A1C;
+  --pp-note: #C2401E;          /* Vermilion, margin notes only */
+
+  /* Redaction patch is burnt into the photo, so it is black in both themes */
+  --pp-redact: #000000;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --pp-page: #10143A;
+  --pp-card: #1A1F4D;
+  --pp-band: #1C2468;
+  --pp-warm: #2A2547;
+  --pp-footer: #0B0E2A;
+  --pp-ink: #EEF0FB;
+  --pp-ink-2: #AEB3D8;
+  --pp-accent: #F5B53F;
+  --pp-line: #2A3070;
+  --pp-field-border: #7D83B8;
+  --pp-btn-bg: #F5B53F;
+  --pp-btn-fg: #161B4F;
+  --pp-btn-hover-bg: #FFFFFF;
+  --pp-btn-hover-fg: #161B4F;
+  --pp-focus: #F5B53F;
+  --pp-focus-halo: #2A2547;
+  --pp-urgent-bg: #4A2219;
+  --pp-urgent-fg: #FFC3B0;
+  --pp-ok-bg: #1F3D2A;
+  --pp-ok-fg: #BDEBC8;
+  --pp-muted-bg: #252A5C;
+  --pp-muted-fg: #C9CCE6;
+  --pp-wait-bg: #3D3317;
+  --pp-wait-fg: #FCE2A0;
+  --pp-error: #FF9B7A;
+  --pp-bar-billed: #FF8F6B;
+  --pp-bar-proof: #AEB3D8;
+  --pp-bar-track: #252A5C;
+  --pp-pen: #F5B53F;
+  --pp-note: #FF8F6B;
+  --pp-redact: #000000;
+}
+
+/* Match device: same values as data-theme="dark", applied only when the device asks for dark */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="dark"]) {
+    color-scheme: dark;
+    --pp-page: #10143A;
+    --pp-card: #1A1F4D;
+    --pp-band: #1C2468;
+    --pp-warm: #2A2547;
+    --pp-footer: #0B0E2A;
+    --pp-ink: #EEF0FB;
+    --pp-ink-2: #AEB3D8;
+    --pp-accent: #F5B53F;
+    --pp-line: #2A3070;
+    --pp-field-border: #7D83B8;
+    --pp-btn-bg: #F5B53F;
+    --pp-btn-fg: #161B4F;
+    --pp-btn-hover-bg: #FFFFFF;
+    --pp-btn-hover-fg: #161B4F;
+    --pp-focus: #F5B53F;
+    --pp-focus-halo: #2A2547;
+    --pp-urgent-bg: #4A2219;
+    --pp-urgent-fg: #FFC3B0;
+    --pp-ok-bg: #1F3D2A;
+    --pp-ok-fg: #BDEBC8;
+    --pp-muted-bg: #252A5C;
+    --pp-muted-fg: #C9CCE6;
+    --pp-wait-bg: #3D3317;
+    --pp-wait-fg: #FCE2A0;
+    --pp-error: #FF9B7A;
+    --pp-bar-billed: #FF8F6B;
+    --pp-bar-proof: #AEB3D8;
+    --pp-bar-track: #252A5C;
+    --pp-pen: #F5B53F;
+    --pp-note: #FF8F6B;
+    --pp-redact: #000000;
+  }
+}
+
+:root {
+  /* Type: system stacks. Indic fonts are listed so Tamil, Kannada and Hindi render without downloads. */
+  --pp-font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Tamil", "Noto Sans Kannada",
+    "Noto Sans Devanagari", "Nirmala UI", "Tamil Sangam MN", "Kannada Sangam MN", "Kohinoor Devanagari", Arial, sans-serif;
+  --pp-font-serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Georgia, "Times New Roman", serif;
+  --pp-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", monospace;
+
+  /* Scale (px). Serif only at 24 and above (brand: display never below 22px). */
+  --pp-text-label: 12px;   /* uppercase in English only; Indic labels stay as written */
+  --pp-text-small: 14px;
+  --pp-text-body: 17px;
+  --pp-text-h3: 20px;
+  --pp-text-h2: 24px;      /* serif */
+  --pp-text-h1: 32px;      /* serif */
+  --pp-text-number: 48px;  /* serif: the over-charge total, the "Should bill" figure */
+  --pp-leading-latin: 1.5;
+  --pp-leading-indic: 1.7; /* Tamil, Kannada and Devanagari need room for stacked vowel signs */
+
+  /* Spacing: 8px base */
+  --pp-s1: 4px;
+  --pp-s2: 8px;
+  --pp-s3: 16px;
+  --pp-s4: 24px;
+  --pp-s5: 40px;
+  --pp-s6: 64px;
+  --pp-gutter: 20px;       /* phone side padding */
+
+  /* Shape */
+  --pp-r-field: 12px;
+  --pp-r-card: 16px;
+  --pp-r-pill: 999px;
+
+  /* Touch */
+  --pp-tap: 48px;          /* buttons, fields, tabs; never under 44px */
+  --pp-tap-min: 44px;
+
+  /* Motion */
+  --pp-dur: 150ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --pp-dur: 0ms; }
+}
