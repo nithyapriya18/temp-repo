@@ -1,0 +1,45 @@
+# Applies migrations after a merge. dev -> staging project, main -> production project.
+# Production gets a fresh encrypted backup first. Secrets are repo secrets (environment
+# secrets need a paid plan on private repos), chosen by branch below.
+name: migrate
+on:
+  push:
+    branches: [dev, main]
+    paths: ["supabase/migrations/**"]
+permissions:
+  contents: read
+concurrency:
+  group: migrate-${{ github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PROJECT_REF: ${{ github.ref_name == 'main' && secrets.PROD_PROJECT_REF || secrets.STAGING_PROJECT_REF }}
+      DB_URL: ${{ github.ref_name == 'main' && secrets.PROD_DB_URL || secrets.STAGING_DB_URL }}
+      AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13
+        with: { version: 3.4.0 }
+      - name: Pre-migration backup (production only)
+        if: github.ref_name == 'main'
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -q age >/dev/null
+          mkdir dump
+          supabase db dump --remote="$DB_URL" --role-only -f dump/roles.sql
+          supabase db dump --remote="$DB_URL" -f dump/schema.sql
+          supabase db dump --remote="$DB_URL" --data-only --use-copy -f dump/data.sql
+          tar -czf - dump | age -r "$AGE_RECIPIENT" > pre-migrate.tar.gz.age
+          rm -rf dump
+      - if: github.ref_name == 'main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: pre-migrate-backup, path: pre-migrate.tar.gz.age, retention-days: 30 }
+      - name: Show what will change
+        run: supabase db push --remote="$PROJECT_REF" --dry-run
+      - name: Apply migrations
+        run: supabase db push --remote="$PROJECT_REF"

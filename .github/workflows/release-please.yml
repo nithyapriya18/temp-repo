@@ -1,0 +1,19 @@
+# Keeps a "release vX.Y.Z" PR open against dev with the CHANGELOG built from Conventional
+# Commits. Merging it cuts a release candidate tag; /release then opens dev -> main.
+name: release-please
+on:
+  push:
+    branches: [dev]
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          target-branch: dev
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json

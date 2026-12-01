@@ -1,0 +1,16 @@
+title = "studionpv gitleaks config"
+[extend]
+useDefault = true
+[[rules]]
+id = "supabase-secret-key"
+description = "Supabase secret (server-only) API key"
+regex = '''sb_secret_[A-Za-z0-9_-]{20,}'''
+keywords = ["sb_secret_"]
+[[rules]]
+id = "razorpay-key-secret"
+description = "Razorpay key secret assignment"
+regex = '''(?i)razorpay[_-]?key[_-]?secret\s*[:=]\s*['"]?[A-Za-z0-9]{16,}'''
+keywords = ["razorpay"]
+[allowlist]
+description = "Templates and tests"
+paths = ['''\.env\.example$''', '''tests/unit/env\.test\.ts$''', '''package-lock\.json$''']

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Blocks: committing on main/dev, .env files, private keys, secrets (gitleaks), service_role in client code.
+set -euo pipefail
+branch=$(git symbolic-ref --short HEAD 2>/dev/null || echo detached)
+case "$branch" in
+  main|dev) echo "pre-commit: never commit on $branch. Run: git switch -c feat/<task> dev"; exit 1 ;;
+esac
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+if printf '%s\n' "$staged" | grep -E '(^|/)\.env($|\.)' | grep -vE '\.env\.example$' >/dev/null; then
+  echo "pre-commit: .env files must never be committed"; exit 1
+fi
+if printf '%s\n' "$staged" | grep -E '\.(pem|key|p12|pfx|age)$|id_rsa|id_ed25519' >/dev/null; then
+  echo "pre-commit: key/backup files must never be committed"; exit 1
+fi
+if printf '%s\n' "$staged" | grep -E '^src/' >/dev/null && \
+   git diff --cached -U0 -- src | grep -E '^\+' | grep -E 'SERVICE_ROLE|sb_secret_[A-Za-z0-9]' >/dev/null; then
+  echo "pre-commit: server-only Supabase keys must never appear in src/"; exit 1
+fi
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --pre-commit --staged --redact --no-banner -v || { echo "pre-commit: gitleaks found a secret"; exit 1; }
+else
+  echo "pre-commit: gitleaks is not installed (brew install gitleaks). Refusing to commit."; exit 1
+fi

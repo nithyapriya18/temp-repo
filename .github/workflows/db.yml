@@ -1,0 +1,52 @@
+# Runs only when the database changes. Applies all migrations + seed to a throwaway
+# Supabase stack and runs the pgTAP RLS tests. Budget: about 3-4 minutes.
+name: db
+on:
+  pull_request:
+    branches: [dev, main]
+    paths: ["supabase/**"]
+    types: [opened, synchronize, reopened, labeled]
+permissions:
+  contents: read
+concurrency:
+  group: db-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  migrations-and-rls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Block destructive migrations unless Nithya labels the PR db-destructive-approved
+        env:
+          APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'db-destructive-approved') }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(git diff --name-only --diff-filter=AM "origin/$BASE"...HEAD -- supabase/migrations || true)
+          [ "${#files[@]}" -eq 0 ] && exit 0
+          if grep -niE 'drop[[:space:]]+(table|column|schema|policy)|truncate|alter[[:space:]]+column.*type|disable[[:space:]]+row[[:space:]]+level|no[[:space:]]+force[[:space:]]+row' "${files[@]}"; then
+            if [ "$APPROVED" != "true" ]; then
+              echo "::error::Destructive or RLS-weakening SQL found. Use expand/contract, or get the db-destructive-approved label."; exit 1
+            fi
+          fi
+          if grep -qiE 'create[[:space:]]+table' "${files[@]}" && ! grep -qiE 'enable[[:space:]]+row[[:space:]]+level[[:space:]]+security' "${files[@]}"; then
+            echo "::error::A new table without 'enable row level security'"; exit 1
+          fi
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with: { version: 3.4.0 }
+      - name: Start a minimal local Supabase (db + auth only)
+        run: supabase start -x studio,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor,realtime,storage-api,postgres-meta,postgrest
+      - name: Apply migrations + seed from scratch
+        run: supabase db reset
+      - name: RLS and security tests (pgTAP)
+        run: supabase test db
+      - name: Postgres lint
+        run: supabase db lint --level warning --fail-on error
+      - name: Generated types are up to date
+        run: |
+          if [ -f src/lib/database.types.ts ]; then
+            supabase gen types typescript --local > /tmp/types.ts
+            diff -q /tmp/types.ts src/lib/database.types.ts || { echo "::error::Run npm run db:types and commit"; exit 1; }
+          fi

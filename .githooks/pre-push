@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Blocks direct pushes to main/dev and any force push (history rewrite). PRs only.
+set -euo pipefail
+zero=0000000000000000000000000000000000000000
+while read -r _local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/dev)
+      if [ "${ALLOW_PROTECTED_PUSH:-}" != "bootstrap" ]; then
+        echo "pre-push: direct push to $remote_ref is not allowed. Open a PR (gh pr create --base dev)."; exit 1
+      fi ;;
+  esac
+  if [ "$local_sha" = "$zero" ]; then echo "pre-push: deleting remote branches is not allowed from here"; exit 1; fi
+  if [ "$remote_sha" != "$zero" ] && ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+    echo "pre-push: force push / history rewrite blocked on $remote_ref"; exit 1
+  fi
+done
+exit 0

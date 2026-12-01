@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Conventional Commits: type(scope)!: summary
+set -euo pipefail
+msg=$(head -1 "$1")
+if [[ "$msg" =~ ^(Merge|Revert|fixup!|squash!) ]]; then exit 0; fi
+if ! [[ "$msg" =~ ^(feat|fix|chore|docs|refactor|test|perf|ci|build|sec|deps|revert)(\([a-z0-9._-]+\))?!?:\ .{3,72}$ ]]; then
+  echo "commit-msg: use Conventional Commits, e.g. 'feat(booking): add SMS reminders' (max 72 chars)"; exit 1
+fi

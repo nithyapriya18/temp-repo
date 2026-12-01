@@ -1,0 +1,70 @@
+# Daily encrypted logical backup of PRODUCTION (Supabase Free has no backups) + keep-alive ping
+# for free projects + weekly restore test. Dumps are encrypted with age to YOUR public key;
+# only your Mac holds the private key. Budget: about 3 min a day, 6 on Sundays.
+name: backup
+on:
+  schedule:
+    - cron: "0 21 * * *"   # 02:30 IST
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DB_URL: ${{ secrets.PROD_DB_URL }}             # Session pooler URL (IPv4)
+      AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13
+        with: { version: 3.4.0 }
+      - name: Keep free projects awake (public heartbeat row, publishable key only)
+        env:
+          PROD_URL: ${{ vars.PROD_SUPABASE_URL }}
+          PROD_KEY: ${{ vars.PROD_SUPABASE_PUBLISHABLE_KEY }}
+          STAGING_URL: ${{ vars.STAGING_SUPABASE_URL }}
+          STAGING_KEY: ${{ vars.STAGING_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          for pair in "$PROD_URL|$PROD_KEY" "$STAGING_URL|$STAGING_KEY"; do
+            url=${pair%%|*}; key=${pair##*|}
+            [ -n "$url" ] && curl -fsS -o /dev/null "$url/rest/v1/heartbeat?select=id" -H "apikey: $key" || echo "::warning::heartbeat failed for $url"
+          done
+      - name: Dump production (roles, schema, data)
+        if: env.DB_URL != ''
+        run: |
+          set -euo pipefail
+          mkdir dump
+          supabase db dump --remote="$DB_URL" --role-only -f dump/roles.sql
+          supabase db dump --remote="$DB_URL" -f dump/schema.sql
+          supabase db dump --remote="$DB_URL" --data-only --use-copy -f dump/data.sql
+          ls -la dump
+      - name: Weekly restore test into a throwaway local Supabase (Sundays)
+        if: env.DB_URL != ''
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          # 21:00 UTC Saturday = 02:30 IST Sunday
+          if [ "$(date -u +%u)" != "6" ] && [ "$EVENT" != "workflow_dispatch" ]; then echo "not restore day"; exit 0; fi
+          supabase start -x studio,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor,realtime,storage-api,postgres-meta,postgrest,kong
+          L=postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          psql "$L" -v ON_ERROR_STOP=0 -q -f dump/roles.sql >/dev/null 2>&1 || true
+          psql "$L" -v ON_ERROR_STOP=1 -q -f dump/schema.sql
+          psql "$L" -v ON_ERROR_STOP=1 -q -c "SET session_replication_role = replica" -f dump/data.sql
+          psql "$L" -tAc "select 'restored tables: ' || count(*) from pg_tables where schemaname='public'"
+          echo "restore-test: OK $(date -u +%FT%TZ)"
+      - name: Encrypt (age) and upload, 30-day retention
+        if: env.DB_URL != ''
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -q age >/dev/null
+          tar -czf - dump | age -r "$AGE_RECIPIENT" > "backup-$(date -u +%Y%m%dT%H%M%SZ).tar.gz.age"
+          rm -rf dump
+      - if: env.DB_URL != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: "prod-backup-${{ github.run_id }}", path: "backup-*.tar.gz.age", retention-days: 30 }

@@ -1,0 +1,18 @@
+[
+  {
+    "slug": "crit",
+    "title": "Crit: a landing page review in about 30 seconds",
+    "client_label": "Studio NPV product",
+    "industry": "Founders and marketers",
+    "city": "Online",
+    "problem": "Founders wait days or pay for feedback on why their landing page doesn't convert.",
+    "solution": "A free tool that reviews a landing page and lists concrete fixes in about 30 seconds.",
+    "stack": ["Next.js", "Supabase", "Cloudflare Pages"],
+    "timeline_days": 0,
+    "results": [],
+    "images": [],
+    "demo_video": "",
+    "consent": "written",
+    "date": "2026-11-26"
+  }
+]

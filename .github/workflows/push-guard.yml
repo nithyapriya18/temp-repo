@@ -1,0 +1,29 @@
+# GitHub Free cannot block direct pushes on private repos, so this DETECTS them:
+# any commit on dev/main that did not arrive through a merged PR raises an urgent alert.
+name: push-guard
+on:
+  push:
+    branches: [dev, main]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Was this commit merged through a pull request?
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          ACTOR: ${{ github.actor }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          set -euo pipefail
+          n=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '[.[] | select(.merged_at != null)] | length')
+          if [ "$ACTOR" = "github-actions[bot]" ] || [ "$n" != "0" ]; then echo "OK: via PR"; exit 0; fi
+          msg="Direct push to $BRANCH in $REPO by $ACTOR ($SHA). Review now; revert with a PR if unexpected."
+          [ -n "$NTFY_TOPIC" ] && curl -fsS -H "Title: Direct push to $BRANCH" -H "Priority: 5" -H "Tags: rotating_light" -d "$msg" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null
+          echo "::error::$msg"; exit 1
