@@ -1,8 +1,11 @@
-> **No GitHub remote yet (1 Dec 2026).** Nithya will create the GitHub repo (her rule: no gh browser login on this Mac). Until then:
-> work on a feature branch, run `npm run verify` locally (it replaces CI), and if it passes merge the branch into the LOCAL `dev`
-> branch (`git checkout dev && git merge --no-ff <branch>`). Never push, never touch `main`, never wait for a PR or CI.
-> Plan: docs/spec/BUILD-PLAN.md (Day 1 and Day 2 tonight). Never stop to wait for her: blockers go to Telegram
-> (`bash ~/StudioNPV/hq/jarvis/notify.sh asked "<title>" "<one line>"`), and you carry on.
+> **Temporary home: GitHub repo nithyapriya18/temp-repo (1 Dec 2026), shared by products that have no repo yet.**
+> This product's branches there all start with `courier-claims/`: `courier-claims/main` (production, never touch),
+> `courier-claims/dev` (merge target), features as `courier-claims/feat-<name>`. Push with
+> `git push origin <local-branch>:courier-claims/<name>`; open PRs in temp-repo with base `courier-claims/dev`.
+> temp-repo has no CI for this product: run `npm run verify` locally before merging (it replaces CI), then merge into
+> `courier-claims/dev`. Never `main`, never production. Nithya will create the real repo later and Mira migrates it.
+> Plan: docs/spec/BUILD-PLAN.md (Day 1 and Day 2 tonight). Never stop to wait for her; only if she alone can do
+> something, note it in the run's final reply (no Telegram at night).
 
 # Product repo - Studio NPV rules (non-negotiable; enforced by hooks, deny rules and CI)
 
