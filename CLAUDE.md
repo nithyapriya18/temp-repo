@@ -1,3 +1,9 @@
+> **No GitHub remote yet (1 Dec 2026).** Nithya will create the GitHub repo (her rule: no gh browser login on this Mac). Until then:
+> work on a feature branch, run `npm run verify` locally (it replaces CI), and if it passes merge the branch into the LOCAL `dev`
+> branch (`git checkout dev && git merge --no-ff <branch>`). Never push, never touch `main`, never wait for a PR or CI.
+> Plan: docs/spec/BUILD-PLAN.md (Day 1 and Day 2 tonight). Never stop to wait for her: blockers go to Telegram
+> (`bash ~/StudioNPV/hq/jarvis/notify.sh asked "<title>" "<one line>"`), and you carry on.
+
 # Product repo - Studio NPV rules (non-negotiable; enforced by hooks, deny rules and CI)
 
 Stack: Next.js 16 static export + Tailwind 4 + Supabase (Postgres, Auth, Edge Functions) + zod 4, on Cloudflare Pages.
