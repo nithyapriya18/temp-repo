@@ -93,6 +93,8 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
   const pastCutoff = missing.length > 0 || by('NotYet').length === 0;
   const nextDue = by('NotYet').map(cutoff).sort()[0] ?? data.lateAfter;
   const b = me.business!;
+  // A manager runs the team's day but not settings or the staff list, and answers to the owner for their own days.
+  const manager = me.user?.role !== 'Owner';
 
   return <>
     <div className="top">
@@ -102,9 +104,10 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
         <button className="icon-btn" aria-label="Next day" disabled={isToday} onClick={() => setDate(shiftDate(data.date, 1))}><Icon name="next" /></button>
       </div>
     </div>
-    {!b.hasLocation && <div className="error">Set your shop’s location so staff can punch in. <button className="link" style={{ color: 'inherit' }} onClick={() => go('settings')}>Open Settings</button></div>}
+    {!b.hasLocation && !manager && <div className="error">Set your shop’s location so staff can punch in. <button className="link" style={{ color: 'inherit' }} onClick={() => go('settings')}>Open Settings</button></div>}
+    {manager && <p className="meta" style={{ margin: 0 }}>You can mark days, fix punch times, and answer leave and bills for the team. Your own days, leave and bills go to the owner.</p>}
     {data.holiday && <div className="card row" style={{ padding: 12 }}><span className="pill s-Holiday">Holiday</span><div className="grow"><div style={{ fontWeight: 600 }}>{data.holiday}</div><div className="meta">The shop is shut. Nobody is marked absent, and pay isn’t cut.</div></div></div>}
-    {data.people.length === 0 && <div className="card stack"><h2>Add your staff</h2><p className="meta" style={{ margin: 0 }}>Each person signs in on their own phone with their mobile number.</p><button className="btn" onClick={() => go('staff')}>Add staff</button></div>}
+    {data.people.length === 0 && !manager && <div className="card stack"><h2>Add your staff</h2><p className="meta" style={{ margin: 0 }}>Each person signs in on their own phone with their mobile number.</p><button className="btn" onClick={() => go('staff')}>Add staff</button></div>}
 
     {isToday && pastCutoff && missing.length > 0 && (
       <div className="card stack" style={{ background: 'var(--bad-bg)', borderColor: 'transparent' }}>
@@ -129,7 +132,7 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
         <div className="reg-row label" style={{ minHeight: 40, cursor: 'default' }}><span>Name</span><span>In at</span><span style={{ textAlign: 'right' }}>Mark</span></div>
         {data.people.map((p) => (
           <button key={p.id} className="reg-row" onClick={() => setOpen(p)}>
-            <span className="grow"><span style={{ display: 'block', fontWeight: 600 }}>{p.name}</span><span className="meta">{p.lateReason ? `Said: ${p.lateReason}` : p.designation ?? ''}{p.shift?.id ? `${p.lateReason || p.designation ? ' · ' : ''}${p.shift.name}` : ''}{p.markedByOwner ? ' · marked by you' : ''}</span></span>
+            <span className="grow"><span style={{ display: 'block', fontWeight: 600 }}>{p.name}</span><span className="meta">{p.lateReason ? `Said: ${p.lateReason}` : p.designation ?? ''}{p.shift?.id ? `${p.lateReason || p.designation ? ' · ' : ''}${p.shift.name}` : ''}{p.markedByOwner ? (manager ? ' · marked by hand' : ' · marked by you') : ''}{manager && p.id === me.user?.id ? ' · you' : ''}</span></span>
             <span className="num meta">{short(p.timeIn)}</span>
             <span className={`pill s-${due(p) ? 'Off' : p.status}`}>{due(p) ? 'Not yet' : LABEL[p.status]}</span>
           </button>
@@ -141,7 +144,7 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
   </>;
 }
 
-export function OwnerMonth({ go }: { go: (h: string) => void }) {
+export function OwnerMonth({ go, manager = false }: { go: (h: string) => void; manager?: boolean }) {
   const [month, setMonth] = useState<string | null>(null);
   const { data, error } = useLoad<{ month: string; people: { id: string; name: string; days: { date: string; status: Status; half?: boolean; holiday?: string; overtimeMinutes?: number }[] }[] }>(`/owner/month${month ? `?month=${month}` : ''}`);
   if (error) return <div className="error">{error}</div>;
@@ -179,8 +182,9 @@ export function OwnerMonth({ go }: { go: (h: string) => void }) {
         </tbody>
       </table>
     </div>
-    <p className="meta" style={{ margin: 0 }}>To change a day, open Today, go back to that date with the arrows, and tap the name.</p>
-    <button className="btn soft" onClick={() => go('reports')}>Reports: attendance, late, overtime and salary cost by month</button>
+    <p className="meta" style={{ margin: 0 }}>To change a day, open {manager ? 'Team' : 'Today'}, go back to that date with the arrows, and tap the name.</p>
+    {/* Reports show salary cost, so they stay with the owner. */}
+    {!manager && <button className="btn soft" onClick={() => go('reports')}>Reports: attendance, late, overtime and salary cost by month</button>}
   </>;
 }
 
@@ -250,7 +254,7 @@ type PayType = 'Monthly' | 'Daily' | 'Hourly';
 /** "₹700 a day"; a monthly salary is just the amount. */
 const payLabel = (minor: number, t: PayType | undefined) => `${rupees(minor)}${t === 'Daily' ? ' a day' : t === 'Hourly' ? ' an hour' : ''}`;
 interface StaffRow { id: string; name: string; mobile: string; designation: string | null; monthlySalaryMinor: number | null; payType?: PayType; joiningDate: string | null; active: boolean; mustChangePassword: boolean; shiftId: string | null; shiftName: string | null;
-  noPf?: boolean; noEsi?: boolean; allowances?: { name: string; amountMinor: number }[] }
+  noPf?: boolean; noEsi?: boolean; allowances?: { name: string; amountMinor: number }[]; manager?: boolean }
 interface ShiftOption { id: string; name: string; hours: string }
 /** Which of PF / ESI the business takes (the staff form shows a "leave out" choice only for those). */
 type Statutory = { pf: boolean; esi: boolean };
@@ -266,7 +270,7 @@ export function OwnerStaff() {
     {data.people.length === 0 && <p className="meta">Nobody yet. Add each person with their mobile number; they sign in on their own phone.</p>}
     {data.people.map((p) => (
       <button key={p.id} className="card row" style={{ textAlign: 'left', opacity: p.active ? 1 : .55 }} onClick={() => setEditing(p)}>
-        <div className="grow"><div style={{ fontWeight: 600 }}>{p.name}</div><div className="meta">{p.designation ?? 'No role'}{p.shiftName ? ` · ${p.shiftName}` : ''} · {p.mobile}{p.mustChangePassword ? ' · hasn’t signed in yet' : ''}{p.active ? '' : ' · left'}</div></div>
+        <div className="grow"><div style={{ fontWeight: 600 }}>{p.name}</div><div className="meta">{p.manager ? 'Manager · ' : ''}{p.designation ?? 'No role'}{p.shiftName ? ` · ${p.shiftName}` : ''} · {p.mobile}{p.mustChangePassword ? ' · hasn’t signed in yet' : ''}{p.active ? '' : ' · left'}</div></div>
         <span className="num" style={{ textAlign: 'right' }}>{p.monthlySalaryMinor != null ? payLabel(p.monthlySalaryMinor, p.payType) : 'No salary'}
           {p.allowances?.length ? <div className="meta">+{rupees(p.allowances.reduce((s, a) => s + a.amountMinor, 0))} allowances</div> : null}</span>
       </button>
@@ -290,6 +294,7 @@ function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: St
     shiftId: person?.shiftId ?? '', payType: person?.payType ?? 'Monthly' });
   const [takePf, setTakePf] = useState(!person?.noPf);
   const [takeEsi, setTakeEsi] = useState(!person?.noEsi);
+  const [isManager, setIsManager] = useState(Boolean(person?.manager));
   // Allowances as typed (rupees as text); empty rows are dropped when saving.
   const [allowances, setAllowances] = useState<{ name: string; rupees: string }[]>((person?.allowances ?? []).map((a) => ({ name: a.name, rupees: String(a.amountMinor / 100) })));
   const [error, setError] = useState('');
@@ -305,7 +310,7 @@ function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: St
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setError('');
     try {
-      if (person) { await api(`/owner/staff/${person.id}`, body(), 'PATCH'); onSaved(); }
+      if (person) { await api(`/owner/staff/${person.id}`, { ...body(), manager: isManager }, 'PATCH'); onSaved(); }
       else { const r = await api<{ mobile: string; tempPassword: string }>('/owner/staff', body()); onSaved({ name: f.name, ...r }); }
     } catch (err) { setError((err as Error).message); }
   };
@@ -349,6 +354,8 @@ function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: St
         {person && f.shiftId !== (person.shiftId ?? '') && <p className="meta" style={{ margin: 0 }}>Late and overtime this month (and any month without saved payslips) will follow the new shift.</p>}
         {statutory.pf && <label className="row" style={{ gap: 8 }}><input id="staffPf" type="checkbox" checked={takePf} onChange={(e) => setTakePf(e.target.checked)} />Take PF from their salary (12%)</label>}
         {statutory.esi && <label className="row" style={{ gap: 8 }}><input id="staffEsi" type="checkbox" checked={takeEsi} onChange={(e) => setTakeEsi(e.target.checked)} />Take ESI from their salary (0.75%){esiTooHigh && takeEsi ? <span className="meta"> · not taken above ₹21,000 a month</span> : null}</label>}
+        {person && <label className="row" style={{ gap: 8, alignItems: 'flex-start' }}><input id="staffManager" type="checkbox" checked={isManager} onChange={(e) => setIsManager(e.target.checked)} />
+          <span>Manager<span className="meta" style={{ display: 'block' }}>Can mark days, fix punch times, and answer leave and bills for the team. Never sees pay, salaries, reports, billing or settings, and can’t answer for their own days.</span></span></label>}
         {error && <div className="error">{error}</div>}
         <button className="btn">{person ? 'Save' : 'Add and get sign-in'}</button>
         {person && <div className="row" style={{ justifyContent: 'space-between' }}>

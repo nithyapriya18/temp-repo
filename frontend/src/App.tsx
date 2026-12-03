@@ -2,17 +2,21 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import { ChangePassword, Welcome } from './screens/Auth';
 import { OwnerMonth, OwnerSalaries, OwnerSettings, OwnerStaff, OwnerToday } from './screens/Owner';
+import { OwnerClaims } from './screens/Claims';
 import { OwnerReports } from './screens/Reports';
 import { StaffHome, StaffPay } from './screens/Staff';
 import { Icon } from './ui';
 
 export interface Me {
-  user: { id: string; role: 'Owner' | 'Staff'; name: string; mustChangePassword: boolean } | null;
+  /** manager: a staff member who also runs the team's day, leaves and claims (never pay, billing or settings). */
+  user: { id: string; role: 'Owner' | 'Staff'; manager?: boolean; name: string; mustChangePassword: boolean } | null;
   business?: { name: string; hasLocation: boolean; shiftStart: string; graceMinutes: number; weeklyOff: number; radiusMeters: number; paidLeavePerYear: number; shiftMinutes?: number; overtimeRate?: number; pfEnabled?: boolean; esiEnabled?: boolean };
 }
 
 const OWNER_TABS = [['today', 'Today', 'today'], ['month', 'Month', 'calendar'], ['salaries', 'Salaries', 'rupee'], ['staff', 'Staff', 'people'], ['settings', 'Settings', 'gear']] as const;
 const STAFF_TABS = [['punch', 'Punch', 'today'], ['pay', 'My pay', 'rupee']] as const;
+// A manager keeps their own Punch and My pay, and gets the team's day, month grid and bills (five tabs, as for the owner).
+const MANAGER_TABS = [...STAFF_TABS, ['team', 'Team', 'people'], ['month', 'Month', 'calendar'], ['claims', 'Bills', 'receipt']] as const;
 
 function useHash(fallback: string) {
   const read = () => location.hash.slice(1) || fallback;
@@ -32,7 +36,8 @@ export function App() {
   if (!me.user) return <Welcome onDone={refresh} />;
   if (me.user.mustChangePassword) return <ChangePassword name={me.user.name} onDone={refresh} />;
 
-  const tabs = owner ? OWNER_TABS : STAFF_TABS;
+  const manager = !owner && Boolean(me.user.manager);
+  const tabs: readonly (readonly [string, string, string])[] = owner ? OWNER_TABS : manager ? MANAGER_TABS : STAFF_TABS;
   // Reports open from the Month tab (no tab of their own, so the bar stays at five on a phone).
   const reports = owner && tab === 'reports';
   const current = reports ? 'month' : tabs.some(([id]) => id === tab) ? tab : tabs[0][0];
@@ -41,6 +46,12 @@ export function App() {
     screen = <OwnerReports go={go} />;
   } else if (owner) {
     screen = { today: <OwnerToday me={me} go={go} />, month: <OwnerMonth go={go} />, salaries: <OwnerSalaries />, staff: <OwnerStaff />, settings: <OwnerSettings me={me} onSaved={refresh} /> }[current];
+  } else if (manager && current === 'team') {
+    screen = <OwnerToday me={me} go={go} />;
+  } else if (manager && current === 'month') {
+    screen = <OwnerMonth go={go} manager />;
+  } else if (manager && current === 'claims') {
+    screen = <><div className="top"><h1>Bills</h1></div><OwnerClaims /></>;
   } else {
     screen = current === 'pay' ? <StaffPay /> : <StaffHome me={me} />;
   }

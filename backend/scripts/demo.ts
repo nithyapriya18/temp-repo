@@ -34,7 +34,9 @@ const eveningShift = await prisma.shift.create({ data: { businessId: b.id, name:
 for (const [name, designation, salary, payType = 'Monthly'] of people) {
   const shiftId = name === 'Imran Shaikh' ? eveningShift.id : null;
   const later = shiftId ? 150 : 0;
-  const u = await prisma.user.create({ data: { businessId: b.id, name, designation, mobile: `90000000${String(n++).padStart(2, '0')}`, passwordHash: pw, monthlySalaryMinor: salary * 100, payType, joiningDate: joined(name), shiftId } });
+  const u = await prisma.user.create({ data: { businessId: b.id, name, designation, mobile: `90000000${String(n++).padStart(2, '0')}`, passwordHash: pw, monthlySalaryMinor: salary * 100, payType, joiningDate: joined(name), shiftId,
+    // Priya (9000000005) is the manager: the team's day, leaves and claims, but no pay, billing or settings.
+    isManager: name === 'Priya Nair' } });
   for (const date of dates.filter((d) => d >= joined(name))) {
     const r = (date.charCodeAt(9) * 7 + name.length * 13) % 29;
     if (r === 0) continue; // absent
@@ -130,7 +132,7 @@ const signup = new Date(`${nextMonth(prevMonth, -1)}-01T06:00:00Z`);
 const billed = await prisma.business.update({ where: { id: b.id }, data: { createdAt: signup, billingAddress: '14 Market Road, Jayanagar, Bengaluru 560041' } });
 await syncInvoices(billed);
 
-console.log('Demo shop ready. Owner: 9000000001 / demo-pass-123. Staff: 9000000002 to 9000000013, same password.');
+console.log('Demo shop ready. Owner: 9000000001 / demo-pass-123. Staff: 9000000002 to 9000000013, same password. Manager: Priya, 9000000005.');
 await prisma.$disconnect();
 
 /** A plain drawn "receipt" (white paper, grey text lines, a darker total line) as a small PNG, so the demo has a bill photo. */

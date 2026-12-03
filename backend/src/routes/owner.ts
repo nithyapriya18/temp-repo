@@ -1,7 +1,7 @@
 // What the owner does: today's board, marks, staff, month grid, salaries, settings, export.
 import { Router } from 'express';
 import { z } from 'zod';
-import { hashPassword, need, tempPassword } from '../lib/auth.js';
+import { hashPassword, need, needOwnerOrManager, selfProblem, tempPassword } from '../lib/auth.js';
 import { audit, prisma } from '../lib/db.js';
 import { exportWorkbook } from '../lib/export.js';
 import { sendPayslip } from '../lib/payslip.js';
@@ -19,7 +19,8 @@ import { business, ClaimsChanged, dayBoard, listShifts, monthDays, registerRows,
 import { isoDate, isoMonth } from '../lib/validate.js';
 
 export const owner = Router();
-owner.use(need('Owner'));
+// Signed in, then: the owner may do everything here, a manager only the team part (MANAGER_ROUTES in lib/auth.ts).
+owner.use(need(), needOwnerOrManager);
 
 owner.get('/today', async (req, res) => {
   const date = isoDate.safeParse(req.query.date).data ?? todayIst();
@@ -82,6 +83,8 @@ owner.post('/marks', async (req, res) => {
   if (!body.success) return res.status(400).json({ error: 'Pick a mark.' });
   const u = await prisma.user.findFirst({ where: { id: body.data.userId, businessId: req.user!.businessId } });
   if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
+  const self = selfProblem(req, u.id);
+  if (self) return res.status(403).json({ error: self });
   const month = body.data.date.slice(0, 7);
   if (await prisma.payslip.findFirst({ where: { userId: u.id, month, status: 'Released' } })) return res.status(409).json({ error: `${u.name}’s payslip for this month is already saved, so this day can’t change.` });
   if (body.data.status === 'Clear') await prisma.dayMark.deleteMany({ where: { userId: u.id, date: body.data.date } });
@@ -114,6 +117,8 @@ owner.put('/punches', async (req, res) => {
   if (reason.replace(/\W/g, '').length < 3) return res.status(400).json({ error: 'Say why you’re changing the times, like “forgot to punch out”.' });
   const u = await prisma.user.findFirst({ where: { id: userId, businessId: req.user!.businessId, role: 'Staff' } });
   if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
+  const self = selfProblem(req, u.id);
+  if (self) return res.status(403).json({ error: self });
   const problem = punchTimesProblem(times, { date, today: todayIst(), now: timeNowIst(), joiningDate: u.joiningDate });
   if (problem) return res.status(400).json({ error: problem });
   if (await prisma.payslip.findFirst({ where: { userId: u.id, month: date.slice(0, 7), status: 'Released' } })) return res.status(409).json({ error: `${u.name}’s payslip for this month is already saved, so this day can’t change.` });
@@ -227,9 +232,13 @@ async function checkShiftId(businessId: string, shiftId: string | null | undefin
 owner.get('/staff', async (req, res) => {
   const [people, shifts, b] = await Promise.all([prisma.user.findMany({ where: { businessId: req.user!.businessId, role: 'Staff' }, orderBy: [{ active: 'desc' }, { name: 'asc' }] }),
     listShifts(req.user!.businessId), business(req.user!.businessId)]);
+  const team = people.map((p) => ({ id: p.id, name: p.name, mobile: p.mobile, designation: p.designation, joiningDate: p.joiningDate, active: p.active, manager: p.isManager,
+    shiftId: p.shiftId, shiftName: shifts.find((s) => s.id === p.shiftId)?.name ?? null }));
+  // A manager sees who is on the team (to record leave), never anyone's pay.
+  if (req.user!.role !== 'Owner') return res.json({ shifts: shifts.map((s) => ({ id: s.id, name: s.name, hours: shiftHoursText(s) })), people: team });
   res.json({ pfEnabled: b.pfEnabled, esiEnabled: b.esiEnabled, shifts: shifts.map((s) => ({ id: s.id, name: s.name, hours: shiftHoursText(s) })),
-    people: people.map((p) => ({ id: p.id, name: p.name, mobile: p.mobile, designation: p.designation, monthlySalaryMinor: p.monthlySalaryMinor, payType: asPayType(p.payType), joiningDate: p.joiningDate, active: p.active, mustChangePassword: p.mustChangePassword,
-      shiftId: p.shiftId, shiftName: shifts.find((s) => s.id === p.shiftId)?.name ?? null, noPf: p.noPf, noEsi: p.noEsi, allowances: allowanceList(p.allowances) })) });
+    people: people.map((p, i) => ({ ...team[i], monthlySalaryMinor: p.monthlySalaryMinor, payType: asPayType(p.payType), mustChangePassword: p.mustChangePassword,
+      noPf: p.noPf, noEsi: p.noEsi, allowances: allowanceList(p.allowances) })) });
 });
 
 owner.post('/staff', async (req, res) => {
@@ -252,7 +261,7 @@ owner.post('/staff', async (req, res) => {
 });
 
 owner.patch('/staff/:id', async (req, res) => {
-  const body = staffBody.partial().extend({ active: z.boolean().optional() }).safeParse(req.body);
+  const body = staffBody.partial().extend({ active: z.boolean().optional(), manager: z.boolean().optional() }).safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: body.error.issues[0].message });
   const u = await prisma.user.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId, role: 'Staff' } });
   if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
@@ -266,7 +275,7 @@ owner.patch('/staff/:id', async (req, res) => {
   if (bad) return res.status(400).json({ error: bad });
   await prisma.user.update({ where: { id: u.id }, data: { name: body.data.name, mobile: mobile ?? undefined, designation: body.data.designation, joiningDate: body.data.joiningDate, active: body.data.active,
     monthlySalaryMinor: body.data.monthlySalaryRupees != null ? body.data.monthlySalaryRupees * 100 : undefined, payType: body.data.payType, shiftId: body.data.shiftId,
-    noPf: body.data.noPf, noEsi: body.data.noEsi, allowances: toAllowances(body.data.allowances),
+    noPf: body.data.noPf, noEsi: body.data.noEsi, allowances: toAllowances(body.data.allowances), isManager: body.data.manager,
     sessionVersion: body.data.active === false ? { increment: 1 } : undefined } });
   // A shift change is called out: it moves late and overtime for every day not yet on a saved payslip.
   const shiftChange = body.data.shiftId !== undefined && body.data.shiftId !== u.shiftId
@@ -280,7 +289,9 @@ owner.patch('/staff/:id', async (req, res) => {
   // A change of pay type or amount, in words ("pay ₹18,000 a month → ₹700 a day"); unsaved months follow it.
   const payChange = (payType !== oldPayType || amountMinor !== u.monthlySalaryMinor) && amountMinor != null
     ? ` (pay ${u.monthlySalaryMinor != null ? `${payText(u.monthlySalaryMinor, oldPayType)} → ` : ''}${payText(amountMinor, payType)})` : '';
-  await audit(u.businessId, req.user!.id, 'staff.edit', `${u.name}${payChange}${shiftChange}${statutory}${allowanceChange}`);
+  // Making someone a manager (or taking it back) changes what they can do, so it is called out too.
+  const managerChange = body.data.manager !== undefined && body.data.manager !== u.isManager ? ` (${body.data.manager ? 'made manager' : 'no longer manager'})` : '';
+  await audit(u.businessId, req.user!.id, 'staff.edit', `${u.name}${payChange}${shiftChange}${statutory}${allowanceChange}${managerChange}`);
   res.json({ ok: true });
 });
 
@@ -376,6 +387,8 @@ owner.post('/claims/:id/decide', async (req, res) => {
   if (!body.success) return res.status(400).json({ error: 'Choose to approve or turn down the claim.' });
   const c = await prisma.expenseClaim.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId }, select: { ...claimListSelect, user: true } });
   if (!c) return res.status(404).json({ error: 'That claim isn’t there any more.' });
+  const self = selfProblem(req, c.userId);
+  if (self) return res.status(403).json({ error: self });
   const cashNow = body.data.approve && body.data.paidInCash === true;
   if (!(c.status === 'Requested' || (c.status === 'Approved' && cashNow))) return res.status(409).json({ error: 'This claim has already been answered.' });
   const who = c.user.name;
@@ -522,6 +535,8 @@ owner.post('/leaves', async (req, res) => {
   const b = await business(req.user!.businessId);
   const u = await prisma.user.findFirst({ where: { id: body.data.userId, businessId: b.id, role: 'Staff' } });
   if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
+  const self = selfProblem(req, u.id);
+  if (self) return res.status(403).json({ error: self });
   const { fromDate, toDate } = body.data;
   const halfDay = body.data.halfDay ?? false;
   try {
@@ -546,6 +561,8 @@ owner.post('/leaves/:id/decide', async (req, res) => {
   const b = await business(req.user!.businessId);
   const r = await prisma.leaveRequest.findFirst({ where: { id: req.params.id, businessId: b.id }, include: { user: true, leaveType: true } });
   if (!r) return res.status(404).json({ error: 'That request isn’t there any more.' });
+  const self = selfProblem(req, r.userId);
+  if (self) return res.status(403).json({ error: self });
   if (r.status !== 'Requested') return res.status(409).json({ error: 'This request has already been answered.' });
   if (!body.data.approve) {
     await prisma.leaveRequest.update({ where: { id: r.id }, data: { status: 'Rejected', decidedByUserId: req.user!.id, decisionNote: body.data.note || null } });
@@ -570,6 +587,8 @@ owner.post('/leaves/:id/decide', async (req, res) => {
 owner.post('/leaves/:id/cancel', async (req, res) => {
   const r = await prisma.leaveRequest.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId }, include: { user: true, leaveType: true } });
   if (!r) return res.status(404).json({ error: 'That leave isn’t there any more.' });
+  const self = selfProblem(req, r.userId);
+  if (self) return res.status(403).json({ error: self });
   try { await cancelLeave(r, req.user!.id); } catch (e) { return leaveSend(res, e); }
   await audit(r.businessId, req.user!.id, 'leave.cancel', `${r.user.name} ${r.leaveType.name} ${r.fromDate} to ${r.toDate}`);
   res.json({ ok: true });

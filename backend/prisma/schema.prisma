@@ -79,6 +79,8 @@ model User {
   id                 String    @id @default(cuid())
   businessId         String
   role               String    @default("Staff") // Owner | Staff
+  /// A staff member the owner trusts with the team's attendance, leaves and claims (never pay, billing or settings).
+  isManager          Boolean   @default(false)
   name               String
   mobile             String    @unique
   passwordHash       String

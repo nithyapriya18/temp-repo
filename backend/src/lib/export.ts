@@ -35,7 +35,7 @@ export async function exportWorkbook(res: Response, b: Business) {
   // "Pay (Rs)" is a month's salary, or the rate a day or an hour, as "Paid by" says.
   sheet('Staff', ['Name', 'Mobile', 'Role', 'Designation', 'Pay (Rs)', 'Joined', 'Active', 'Shift', 'PF', 'ESI', 'Allowances a month (Rs)', 'Allowances', 'Paid by'],
     users.map((u) => { const al = allowanceList(u.allowances);
-      return [u.name, u.mobile, u.role, u.designation ?? '', u.monthlySalaryMinor != null ? u.monthlySalaryMinor / 100 : '', u.joiningDate ?? '', u.active ? 'Yes' : 'No', u.role === 'Staff' ? shiftName(u.shiftId) : '',
+      return [u.name, u.mobile, u.role === 'Staff' && u.isManager ? 'Manager' : u.role, u.designation ?? '', u.monthlySalaryMinor != null ? u.monthlySalaryMinor / 100 : '', u.joiningDate ?? '', u.active ? 'Yes' : 'No', u.role === 'Staff' ? shiftName(u.shiftId) : '',
         takes(b.pfEnabled, u.noPf, u), takes(b.esiEnabled, u.noEsi, u), al.reduce((s, a) => s + a.amountMinor, 0) / 100, al.map((a) => `${a.name} ${a.amountMinor / 100}`).join(', '),
         u.role !== 'Staff' || u.monthlySalaryMinor == null ? '' : PAY_WORDS[asPayType(u.payType)]]; }));
   sheet('Shifts', ['Shift', 'Starts', 'Ends', 'Hours (lunch included)', 'People'],

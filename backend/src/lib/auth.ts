@@ -10,7 +10,8 @@ const secret = () => {
   return new TextEncoder().encode(s);
 };
 
-export interface SessionUser { id: string; businessId: string; role: 'Owner' | 'Staff'; name: string; mustChangePassword: boolean }
+/** `manager`: a Staff member who may also use the manager part of the owner screens (see MANAGER_ROUTES). */
+export interface SessionUser { id: string; businessId: string; role: 'Owner' | 'Staff'; manager: boolean; name: string; mustChangePassword: boolean }
 declare module 'express-serve-static-core' { interface Request { user?: SessionUser } }
 
 export const hashPassword = (p: string) => bcrypt.hash(p, 11);
@@ -38,7 +39,7 @@ export async function loadUser(req: Request, _res: Response, next: NextFunction)
     const { payload } = await jwtVerify(token, secret());
     const user = await prisma.user.findUnique({ where: { id: String(payload.sub) } });
     if (user && user.active && user.sessionVersion === payload.v) {
-      req.user = { id: user.id, businessId: user.businessId, role: user.role as SessionUser['role'], name: user.name, mustChangePassword: user.mustChangePassword };
+      req.user = { id: user.id, businessId: user.businessId, role: user.role as SessionUser['role'], manager: user.role === 'Staff' && user.isManager, name: user.name, mustChangePassword: user.mustChangePassword };
     }
   } catch { /* expired or tampered: treated as signed out */ }
   next();
@@ -51,4 +52,30 @@ export function need(role?: 'Owner' | 'Staff') {
     if (role && req.user.role !== role) return res.status(403).json({ error: 'Only the owner can do this.' });
     next();
   };
+}
+
+/**
+ * What a manager may do in the owner routes: the team's day (Today, Month, marks, punch fixes), leaves and expense claims.
+ * Never pay (salaries, register, reports, advances, payslips), billing, settings, shifts, holidays or adding staff.
+ * Anything not listed here stays owner-only, so a new owner route is safe by default.
+ */
+export const MANAGER_ROUTES: [method: string, path: RegExp][] = [
+  ['GET', /^\/today$/], ['GET', /^\/month$/], ['POST', /^\/marks$/], ['GET', /^\/punches$/], ['PUT', /^\/punches$/],
+  ['GET', /^\/staff$/], ['GET', /^\/shifts$/], ['GET', /^\/holidays$/],
+  ['GET', /^\/leave-types$/], ['GET', /^\/leaves$/], ['GET', /^\/leaves\/balances\/[^/]+$/], ['POST', /^\/leaves$/],
+  ['POST', /^\/leaves\/[^/]+\/(decide|cancel)$/],
+  ['GET', /^\/claims$/], ['GET', /^\/claims\/[^/]+\/photo$/], ['POST', /^\/claims\/[^/]+\/decide$/],
+];
+
+export const managerMay = (method: string, path: string) => MANAGER_ROUTES.some(([m, p]) => m === method && p.test(path));
+
+/** The owner routes: the owner may do everything, a manager only what MANAGER_ROUTES lists. */
+export function needOwnerOrManager(req: Request, res: Response, next: NextFunction) {
+  if (req.user?.role === 'Owner' || (req.user?.manager && managerMay(req.method, req.path))) return next();
+  return res.status(403).json({ error: 'Only the owner can do this.' });
+}
+
+/** A manager answers for the team, never for their own attendance, leave or claims (the owner does). Returns the error, or null. */
+export function selfProblem(req: Request, userId: string): string | null {
+  return req.user!.role !== 'Owner' && req.user!.id === userId ? 'Ask the owner: you can’t change or approve your own attendance, leave or claims.' : null;
 }
