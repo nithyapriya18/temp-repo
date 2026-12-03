@@ -43,18 +43,25 @@ await prisma.advance.create({ data: { businessId: b.id, userId: meena.id, amount
 const types = await ensureLeaveTypes(b);
 const type = (name: string) => types.find((t) => t.name === name)!;
 const prevWork = datesOfMonth(prevMonth).filter((d) => weekday(d) !== 0 && d !== prevHoliday);
-const approve = async (who: string, typeName: string, from: string, to: string, reason: string, requestedBy: 'Owner' | 'Staff') => {
+const approve = async (who: string, typeName: string, from: string, to: string, reason: string, requestedBy: 'Owner' | 'Staff', halfDay = false) => {
   const u = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: who } });
   const t = type(typeName);
   const dates = leaveWorkingDays(from, to, b.weeklyOff, u.joiningDate, new Set([prevHoliday, nextHoliday]));
   await prisma.$transaction(async (tx) => {
-    const r = await tx.leaveRequest.create({ data: { businessId: b.id, userId: u.id, leaveTypeId: t.id, fromDate: from, toDate: to, days: dates.length, reason, status: 'Approved', requestedBy, decidedByUserId: owner.id } });
-    await tx.punch.deleteMany({ where: { userId: u.id, date: { in: dates } } });
+    const r = await tx.leaveRequest.create({ data: { businessId: b.id, userId: u.id, leaveTypeId: t.id, fromDate: from, toDate: to, days: dates.length, halfDay, reason, status: 'Approved', requestedBy, decidedByUserId: owner.id } });
+    // Half-day leave keeps the punch: they worked the other half.
+    if (!halfDay) await tx.punch.deleteMany({ where: { userId: u.id, date: { in: dates } } });
     await writeLeaveMarks(tx, r, t.name, dates, owner.id);
   });
 };
 await approve('Sunita Rao', 'Casual', prevWork[9], prevWork[10], 'Cousin’s wedding in Mysuru', 'Staff');
 await approve('Imran Shaikh', 'Unpaid', prevWork[14], prevWork[14], 'Personal work', 'Owner');
+// Half days: Meena took the afternoon off (half-day Casual leave); Arjun left at lunch, so the owner marked a half day.
+await approve('Meena Pillai', 'Casual', prevWork[11], prevWork[11], 'Bank work in the afternoon', 'Staff', true);
+const arjun = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: 'Arjun Gowda' } });
+await prisma.dayMark.upsert({ where: { userId_date: { userId: arjun.id, date: prevWork[7] } },
+  create: { businessId: b.id, userId: arjun.id, date: prevWork[7], status: 'HalfDay', note: 'Left at lunch, unwell', byUserId: owner.id },
+  update: { status: 'HalfDay', note: 'Left at lunch, unwell', byUserId: owner.id, leaveTypeId: null, leaveRequestId: null, half: false } });
 const priya = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: 'Priya Nair' } });
 const soon = leaveWorkingDays(addDays(today, 5), addDays(today, 12), b.weeklyOff, null, new Set([nextHoliday])).slice(0, 2).filter((d, _, all) => d.slice(0, 4) === all[0].slice(0, 4));
 await prisma.leaveRequest.create({ data: { businessId: b.id, userId: priya.id, leaveTypeId: type('Sick').id, fromDate: soon[0], toDate: soon[1], days: soon.length,

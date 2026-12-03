@@ -4,7 +4,8 @@ import { api } from '../api';
 import { Sheet } from '../ui';
 
 export interface LeaveView {
-  id: string; userId: string; name?: string; type: string; leaveTypeId: string; paid: boolean; fromDate: string; toDate: string; days: number;
+  /** `days` is what the leave uses: 0.5 for a half day. */
+  id: string; userId: string; name?: string; type: string; leaveTypeId: string; paid: boolean; fromDate: string; toDate: string; days: number; halfDay?: boolean;
   reason: string | null; status: 'Requested' | 'Approved' | 'Rejected' | 'Cancelled'; requestedBy: 'Owner' | 'Staff'; decisionNote: string | null;
 }
 interface Balance { id: string; name: string; paid: boolean; allowance: number; used: number; pending: number; left: number }
@@ -15,7 +16,17 @@ const d = (iso: string) => `${Number(iso.slice(8))} ${MON[Number(iso.slice(5, 7)
 /** "4 Jan" or "4 to 6 Jan" or "30 Jan to 2 Feb" */
 export const range = (l: { fromDate: string; toDate: string }) =>
   l.fromDate === l.toDate ? d(l.fromDate) : l.fromDate.slice(0, 7) === l.toDate.slice(0, 7) ? `${Number(l.fromDate.slice(8))} to ${d(l.toDate)}` : `${d(l.fromDate)} to ${d(l.toDate)}`;
-const daysWord = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
+const daysWord = (n: number) => (n === 0.5 ? 'half a day' : `${n} day${n === 1 ? '' : 's'}`);
+
+/** "Full day / Half day", shown only when the leave is a single working day. */
+function HalfDayChoice({ half, onChange }: { half: boolean; onChange: (half: boolean) => void }) {
+  return (
+    <div className="choices" role="group" aria-label="Full or half day">
+      <button type="button" className="choice" aria-pressed={!half} onClick={() => onChange(false)}>Full day</button>
+      <button type="button" className="choice" aria-pressed={half} onClick={() => onChange(true)}>Half day</button>
+    </div>
+  );
+}
 const STATUS: Record<LeaveView['status'], string> = { Requested: 'Waiting', Approved: 'Approved', Rejected: 'Turned down', Cancelled: 'Cancelled' };
 
 function LeaveCard({ l, owner, onOpen }: { l: LeaveView; owner: boolean; onOpen: () => void }) {
@@ -46,7 +57,7 @@ function Balances({ list }: { list: Balance[] }) {
 /** Tells the person how many days of what they picked will be unpaid, before they send it. */
 function unpaidHint(b: Balance | undefined, days: number) {
   if (!b || days <= 0) return '';
-  if (!b.paid) return `${daysWord(days)} of unpaid leave: ${days === 1 ? 'it comes' : 'they come'} off salary.`;
+  if (!b.paid) return `${daysWord(days)} of unpaid leave: ${days <= 1 ? 'it comes' : 'they come'} off salary.`;
   const free = Math.max(0, b.left - b.pending);
   if (days <= free) return `${daysWord(days)}, paid. ${free - days} ${b.name.toLowerCase()} left after this.`;
   return `${daysWord(days)}: ${free} paid, ${days - free} unpaid (only ${free} ${b.name.toLowerCase()} left this year).`;
@@ -143,10 +154,14 @@ function RecordSheet({ weeklyOff, holidays, today, onClose, onSaved }: { weeklyO
   }, []);
   useEffect(() => { if (f.userId) api<{ balances: Balance[] }>(`/owner/leaves/balances/${f.userId}?date=${f.fromDate}`).then((r) => setBal(r.balances)).catch(() => setBal([])); }, [f.userId, f.fromDate]);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value, ...(k === 'fromDate' && f.toDate < e.target.value ? { toDate: e.target.value } : {}) });
-  const days = countDays(f.fromDate, f.toDate, weeklyOff, holidays);
+  const [halfPicked, setHalf] = useState(false);
+  const working = countDays(f.fromDate, f.toDate, weeklyOff, holidays);
+  // A half day is only offered for one working day.
+  const half = halfPicked && f.fromDate === f.toDate && working === 1;
+  const days = half ? 0.5 : working;
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setError(''); setBusy(true);
-    try { await api('/owner/leaves', { ...f, reason: f.reason || undefined }); onSaved(); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+    try { await api('/owner/leaves', { ...f, halfDay: half, reason: f.reason || undefined }); onSaved(); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
   return (
     <Sheet title="Record leave" onClose={onClose}>
@@ -161,6 +176,7 @@ function RecordSheet({ weeklyOff, holidays, today, onClose, onSaved }: { weeklyO
           <label className="field grow"><span>From</span><input id="lvFrom" type="date" value={f.fromDate} onChange={set('fromDate')} required /></label>
           <label className="field grow"><span>To</span><input id="lvTo" type="date" value={f.toDate} min={f.fromDate} onChange={set('toDate')} required /></label>
         </div>
+        {f.fromDate === f.toDate && working === 1 && <HalfDayChoice half={half} onChange={setHalf} />}
         <label className="field"><span>Reason (optional)</span><input id="lvReason" value={f.reason} onChange={set('reason')} maxLength={120} /></label>
         {f.userId && <p className="meta" style={{ margin: 0 }}>{unpaidHint(bal.find((b) => b.id === f.leaveTypeId), days) || 'Those days are all weekly offs.'}</p>}
         {error && <div className="error">{error}</div>}
@@ -253,10 +269,14 @@ function AskLeaveSheet({ data, onClose, onSaved }: { data: MineData; onClose: ()
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value, ...(k === 'fromDate' && f.toDate < e.target.value ? { toDate: e.target.value } : {}) });
-  const days = countDays(f.fromDate, f.toDate, data.weeklyOff, data.holidays);
+  const [halfPicked, setHalf] = useState(false);
+  const working = countDays(f.fromDate, f.toDate, data.weeklyOff, data.holidays);
+  // A half day is only offered for one working day.
+  const half = halfPicked && f.fromDate === f.toDate && working === 1;
+  const days = half ? 0.5 : working;
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setError(''); setBusy(true);
-    try { await api('/me/leaves', f); onSaved(); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+    try { await api('/me/leaves', { ...f, halfDay: half }); onSaved(); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
   return (
     <Sheet title="Ask for leave" onClose={onClose}>
@@ -268,6 +288,7 @@ function AskLeaveSheet({ data, onClose, onSaved }: { data: MineData; onClose: ()
           <label className="field grow"><span>From</span><input id="askFrom" type="date" value={f.fromDate} onChange={set('fromDate')} required /></label>
           <label className="field grow"><span>To</span><input id="askTo" type="date" value={f.toDate} min={f.fromDate} onChange={set('toDate')} required /></label>
         </div>
+        {f.fromDate === f.toDate && working === 1 && <HalfDayChoice half={half} onChange={setHalf} />}
         <label className="field"><span>Why?</span><input id="askLeaveReason" value={f.reason} onChange={set('reason')} maxLength={120} required minLength={3} placeholder="Fever, family function, travel…" /></label>
         <p className="meta" style={{ margin: 0 }}>{unpaidHint(data.balances.find((b) => b.id === f.leaveTypeId), days) || 'Those days are all your weekly off.'}</p>
         {error && <div className="error">{error}</div>}

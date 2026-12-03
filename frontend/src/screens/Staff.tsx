@@ -7,7 +7,7 @@ import { StaffClaims } from './Claims';
 import { StaffLeaves } from './Leaves';
 
 interface Today { date: string; now: string; shiftStart: string; graceMinutes: number; radiusMeters: number; hasLocation: boolean; businessName: string;
-  punches: Record<string, { time: string; distance: number | null }>; next: 'In' | 'LunchOut' | 'LunchIn' | 'Out' | null; mark: string | null;
+  punches: Record<string, { time: string; distance: number | null }>; next: 'In' | 'LunchOut' | 'LunchIn' | 'Out' | null; mark: string | null; markHalf?: boolean;
   holiday: string | null; nextHoliday: { date: string; name: string } | null }
 
 const STEP: Record<string, { title: string; button: string; done: string }> = {
@@ -47,8 +47,11 @@ export function StaffHome({ me }: { me: Me }) {
   const now = clock.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' });
   const inTime = t.punches.In?.time;
   const first = me.user!.name.split(' ')[0];
-  const offToday = t.mark === 'Leave' || t.mark === 'Off';
-  const lateLine = !inTime && now > t.shiftStart ? `Shift started at ${short(t.shiftStart)}` : `Shift starts at ${short(t.shiftStart)}`;
+  // Half-day leave still leaves half a day to work, so the punch button stays.
+  const halfLeave = t.mark === 'Leave' && Boolean(t.markHalf);
+  const offToday = (t.mark === 'Leave' && !halfLeave) || t.mark === 'Off';
+  const lateLine = halfLeave ? 'Half day of leave today. Punch in for the half you work.'
+    : !inTime && now > t.shiftStart ? `Shift started at ${short(t.shiftStart)}` : `Shift starts at ${short(t.shiftStart)}`;
 
   return <>
     <div className="top"><div><div className="meta">{dayName(t.date)}</div><div className="meta">{t.businessName}</div></div></div>
@@ -110,8 +113,8 @@ export function StaffHome({ me }: { me: Me }) {
   </>;
 }
 
-interface Pay { month: string; monthlyMinor: number | null; earnedSoFarMinor: number; days: { date: string; status: string }[];
-  counts: { present: number; late: number; leave: number; absent: number }; payslips: { id: string; month: string; netMinor: number; unpaidDays: number }[] }
+interface Pay { month: string; monthlyMinor: number | null; earnedSoFarMinor: number; days: { date: string; status: string; half?: boolean }[];
+  counts: { present: number; late: number; halfDay?: number; leave: number; absent: number }; payslips: { id: string; month: string; netMinor: number; unpaidDays: number }[] }
 
 export function StaffPay() {
   const [p, setP] = useState<Pay | null>(null);
@@ -135,8 +138,9 @@ export function StaffPay() {
     <div className="card stack">
       <div className="label">{monthName(p.month)}</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 5 }}>
-        {p.days.map((d) => <div key={d.date} className={`s-${d.status}`} title={`${d.date}: ${LABEL[d.status]}`} style={{ aspectRatio: '1', borderRadius: 8, display: 'grid', placeItems: 'center', fontSize: 12 }}>{Number(d.date.slice(8))}</div>)}
+        {p.days.map((d) => <div key={d.date} className={`s-${d.status}${d.half ? ' half' : ''}`} title={`${d.date}: ${d.half ? 'Half-day leave' : LABEL[d.status]}`} style={{ aspectRatio: '1', borderRadius: 8, display: 'grid', placeItems: 'center', fontSize: 12 }}>{Number(d.date.slice(8))}</div>)}
       </div>
+      {p.counts.halfDay ? <p className="meta" style={{ margin: 0 }}>{p.counts.halfDay === 1 ? '1 half day' : `${p.counts.halfDay} half days`} this month, each paid as half a day.</p> : null}
     </div>
     <StaffLeaves />
     <StaffAdvances />
@@ -146,7 +150,7 @@ export function StaffPay() {
       {p.payslips.length === 0 && <p className="meta" style={{ margin: 0 }}>Your payslips appear here once the owner sends them.</p>}
       {p.payslips.map((s) => (
         <div key={s.id} className="card row">
-          <div className="grow"><div style={{ fontWeight: 600 }}>{monthName(s.month)}</div><div className="meta">{s.unpaidDays ? `${s.unpaidDays} unpaid day${s.unpaidDays > 1 ? 's' : ''}` : 'Full month'}</div></div>
+          <div className="grow"><div style={{ fontWeight: 600 }}>{monthName(s.month)}</div><div className="meta">{s.unpaidDays ? `${s.unpaidDays} unpaid day${s.unpaidDays === 1 ? '' : 's'}` : 'Full month'}</div></div>
           <span className="num" style={{ fontWeight: 700 }}>{rupees(s.netMinor)}</span>
           <a className="btn small soft" href={`/api/me/payslips/${s.id}.pdf`} target="_blank" rel="noreferrer" style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}>PDF</a>
         </div>

@@ -28,7 +28,8 @@ staff.get('/today', async (req, res) => {
   const coming = await upcomingHolidays(b.id, date, 2);
   const holiday = coming[0]?.date === date ? coming[0].name : null;
   res.json({ date, now: timeNowIst(), shiftStart: b.shiftStart, graceMinutes: b.graceMinutes, radiusMeters: b.radiusMeters,
-    hasLocation: b.latitude != null, punches: done, next: mark?.status === 'Leave' || mark?.status === 'Off' ? null : next, mark: mark?.status ?? null, businessName: b.name,
+    // Half-day leave still leaves half a day to work, so punching stays open.
+    hasLocation: b.latitude != null, punches: done, next: (mark?.status === 'Leave' && !mark.half) || mark?.status === 'Off' ? null : next, mark: mark?.status ?? null, markHalf: Boolean(mark?.half), businessName: b.name,
     holiday, nextHoliday: coming.find((h) => h.date > date) ?? null });
 });
 
@@ -45,7 +46,9 @@ staff.post('/punch', async (req, res) => {
   const place = checkPlace(body.data, { latitude: b.latitude, longitude: b.longitude }, b.radiusMeters);
   if (place.result === 'too-rough') return res.status(422).json({ error: 'Your phone’s location is too rough right now. Step near a window or outside, wait a few seconds and tap again.', distance: place.distance });
   if (place.result === 'outside') return res.status(422).json({ error: `You’re ${place.distance} m from the shop. You can punch within ${b.radiusMeters} m.`, distance: place.distance });
-  const late = body.data.kind === 'In' && isLate(time, b.shiftStart, b.graceMinutes);
+  // On a half-day leave day, coming in after the shift start is the plan, not lateness.
+  const halfLeave = body.data.kind === 'In' && Boolean((await prisma.dayMark.findUnique({ where: { userId_date: { userId: req.user!.id, date } } }))?.half);
+  const late = body.data.kind === 'In' && !halfLeave && isLate(time, b.shiftStart, b.graceMinutes);
   if (late && (body.data.lateReason ?? '').replace(/\W/g, '').length < 3) return res.status(422).json({ error: 'You’re late today. Pick or type a reason so the owner knows.', needReason: true });
   await prisma.punch.create({ data: { businessId: b.id, userId: req.user!.id, date, kind: body.data.kind, time, distanceMeters: place.distance,
     accuracyMeters: Math.round(body.data.accuracy), lateReason: late ? body.data.lateReason : null } });
@@ -60,7 +63,8 @@ staff.get('/pay', async (req, res) => {
   const pay = me.monthlySalaryMinor ? await payFor(b, me, month, days) : null;
   const slips = await prisma.payslip.findMany({ where: { userId: me.id, status: 'Released' }, orderBy: { month: 'desc' }, take: 12 });
   res.json({ month, monthlyMinor: me.monthlySalaryMinor, earnedSoFarMinor: pay?.earnedSoFarMinor ?? 0, days,
-    counts: { present: days.filter((d) => d.status === 'Present').length, late: days.filter((d) => d.status === 'Late').length, leave: days.filter((d) => d.status === 'Leave').length, absent: days.filter((d) => d.status === 'Absent').length },
+    counts: { present: days.filter((d) => d.status === 'Present').length, late: days.filter((d) => d.status === 'Late').length, halfDay: days.filter((d) => d.status === 'HalfDay').length,
+      leave: days.filter((d) => d.status === 'Leave').reduce((s, d) => s + (d.half ? 0.5 : 1), 0), absent: days.filter((d) => d.status === 'Absent').length },
     payslips: slips.map((s) => ({ id: s.id, month: s.month, netMinor: s.netMinor, unpaidDays: s.unpaidDays })) });
 });
 
@@ -96,22 +100,23 @@ staff.get('/leaves', async (req, res) => {
 });
 
 staff.post('/leaves', async (req, res) => {
-  const body = z.object({ leaveTypeId: z.string(), fromDate: isoDate, toDate: isoDate, reason: z.string().trim().min(3).max(120) }).safeParse(req.body);
+  const body = z.object({ leaveTypeId: z.string(), fromDate: isoDate, toDate: isoDate, halfDay: z.boolean().optional(), reason: z.string().trim().min(3).max(120) }).safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: 'Pick the leave type, the days, and say why.' });
   const { fromDate, toDate } = body.data;
+  const halfDay = body.data.halfDay ?? false;
   // Leave can be asked for up to 7 days back (a sick day you couldn't ask for in time), not earlier.
   if (fromDate < addDays(todayIst(), -7)) return res.status(400).json({ error: 'For leave more than a week back, ask the owner to mark it.' });
   const b = await business(req.user!.businessId);
   const me = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
   try {
-    const { type, dates } = await checkLeave(b, me, body.data.leaveTypeId, fromDate, toDate);
-    const problem = leaveRangeProblem(fromDate, toDate, dates.length);
+    const { type, dates, amount } = await checkLeave(b, me, body.data.leaveTypeId, fromDate, toDate, undefined, halfDay);
+    const problem = leaveRangeProblem(fromDate, toDate, dates.length, halfDay);
     if (problem) return res.status(400).json({ error: problem });
     const bal = (await balances(b, me.id, fromDate.slice(0, 4))).find((t) => t.id === type.id);
-    const unpaidDays = !type.paid ? dates.length : Math.max(0, dates.length - Math.max(0, (bal?.left ?? 0) - (bal?.pending ?? 0)));
-    const r = await prisma.leaveRequest.create({ data: { businessId: b.id, userId: me.id, leaveTypeId: type.id, fromDate, toDate, days: dates.length, reason: body.data.reason, status: 'Requested', requestedBy: 'Staff' } });
-    await audit(b.id, me.id, 'leave.request', `${type.name} ${fromDate}${toDate !== fromDate ? ` to ${toDate}` : ''} (${dates.length} days): ${body.data.reason}`);
-    res.status(201).json({ id: r.id, days: dates.length, unpaidDays });
+    const unpaidDays = !type.paid ? amount : Math.max(0, amount - Math.max(0, (bal?.left ?? 0) - (bal?.pending ?? 0)));
+    const r = await prisma.leaveRequest.create({ data: { businessId: b.id, userId: me.id, leaveTypeId: type.id, fromDate, toDate, days: dates.length, halfDay, reason: body.data.reason, status: 'Requested', requestedBy: 'Staff' } });
+    await audit(b.id, me.id, 'leave.request', `${type.name} ${fromDate}${toDate !== fromDate ? ` to ${toDate}` : ''} (${halfDay ? 'half day' : `${dates.length} days`}): ${body.data.reason}`);
+    res.status(201).json({ id: r.id, days: amount, unpaidDays });
   } catch (e) {
     if (e instanceof LeaveError) return res.status(e.status).json({ error: e.message });
     throw e;

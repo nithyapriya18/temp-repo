@@ -71,6 +71,12 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   Independence Day, Gandhi Jayanti" in one tap; festivals are added by hand (their dates move). Today, the month
   grid and staff My day show it. Locked once that month's payslips are saved. Excel "Holidays" sheet. Demo: one
   last month, one coming up. 131 tests.
+- 3 Dec (night build, round 13): half days. The owner can mark "Half day" (came for part of the day): paid as half
+  a day, so two half days cost the same as one absent day. Staff and owner can pick "Half day" when leave is a single
+  working day: it uses 0.5 of the allowance (Casual 12 → 11.5 left), and if only half a day is left, a full leave day
+  is half paid. On a half-day leave day staff can still punch in, and coming in after the shift start isn't "late".
+  Month grid, staff calendar, salary row ("23.5 days paid"), payslip PDF and Excel all show the 0.5s. Locked once the
+  payslip is saved. Demo: Arjun has a half day last month, Meena a half-day Casual leave. 152 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

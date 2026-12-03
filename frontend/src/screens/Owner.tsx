@@ -8,7 +8,7 @@ import { OwnerClaims } from './Claims';
 import { HolidaysCard } from './Holidays';
 import { LeaveTypesCard, OwnerLeaves } from './Leaves';
 
-type Status = 'Present' | 'Late' | 'Leave' | 'Absent' | 'Off' | 'Holiday' | 'NotYet';
+type Status = 'Present' | 'Late' | 'HalfDay' | 'Leave' | 'Absent' | 'Off' | 'Holiday' | 'NotYet';
 interface Person { id: string; name: string; designation: string | null; mobile: string; timeIn: string | null; lateReason: string | null; status: Status; markedByOwner: boolean; note: string | null; punches: Record<string, string> }
 
 const shiftDate = (iso: string, days: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
@@ -31,8 +31,9 @@ function MarkSheet({ person, date, onClose, onSaved }: { person: Person; date: s
     <Sheet title={person.name} onClose={onClose}>
       <p className="meta" style={{ margin: 0 }}>{dayName(date)}{person.timeIn ? ` · punched in at ${short(person.timeIn)}` : ' · no punch'}{person.lateReason ? ` · said: ${person.lateReason}` : ''}</p>
       <div className="choices">
-        {(['Present', 'Late', 'Leave', 'Absent', 'Off'] as const).map((s) => <button key={s} className="choice" aria-pressed={person.status === s} onClick={() => save(s)}>{LABEL[s]}</button>)}
+        {(['Present', 'Late', 'HalfDay', 'Leave', 'Absent', 'Off'] as const).map((s) => <button key={s} className="choice" aria-pressed={person.status === s} onClick={() => save(s)}>{LABEL[s]}</button>)}
       </div>
+      <p className="meta" style={{ margin: 0 }}>Half day: came for only part of the day. It is paid as half a day.</p>
       {person.markedByOwner && <button className="link" onClick={() => save('Clear')}>Remove my mark and go by the punch</button>}
       <p className="meta" style={{ margin: 0 }}>Your mark is saved with your name and wins over the punch. It changes this month’s salary.</p>
       {error && <div className="error">{error}</div>}
@@ -101,7 +102,7 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
 
 export function OwnerMonth() {
   const [month, setMonth] = useState<string | null>(null);
-  const { data, error } = useLoad<{ month: string; people: { id: string; name: string; days: { date: string; status: Status; holiday?: string }[] }[] }>(`/owner/month${month ? `?month=${month}` : ''}`);
+  const { data, error } = useLoad<{ month: string; people: { id: string; name: string; days: { date: string; status: Status; half?: boolean; holiday?: string }[] }[] }>(`/owner/month${month ? `?month=${month}` : ''}`);
   if (error) return <div className="error">{error}</div>;
   if (!data) return <p className="meta">Loading…</p>;
   const days = data.people[0]?.days ?? [];
@@ -115,7 +116,8 @@ export function OwnerMonth() {
       </div>
     </div>
     <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
-      {(['Present', 'Late', 'Leave', 'Absent', 'Off', 'Holiday'] as const).map((s) => <span key={s} className={`pill s-${s}`}>{LABEL[s]}</span>)}
+      {(['Present', 'Late', 'HalfDay', 'Leave', 'Absent', 'Off', 'Holiday'] as const).map((s) => <span key={s} className={`pill s-${s}`}>{LABEL[s]}</span>)}
+      <span className="pill s-Leave half">Half-day leave</span>
     </div>
     {holidays.length > 0 && <p className="meta" style={{ margin: 0 }}>Holidays: {holidays.map(([d, n]) => `${Number(d.slice(8))} ${n}`).join(' · ')}</p>}
     <div className="card grid-wrap" style={{ padding: 10 }}>
@@ -125,8 +127,9 @@ export function OwnerMonth() {
           {data.people.map((p) => (
             <tr key={p.id}>
               <td className="n">{p.name.split(' ')[0]}</td>
-              {p.days.map((d) => <td key={d.date} className={`d s-${d.status === 'NotYet' ? 'Off' : d.status}`} title={`${p.name}, ${d.date}: ${LABEL[d.status]}${d.holiday ? ` (${d.holiday})` : ''}`} />)}
-              <td className="num" style={{ paddingLeft: 6 }}>{p.days.filter((d) => d.status === 'Present' || d.status === 'Late').length}</td>
+              {p.days.map((d) => <td key={d.date} className={`d s-${d.status === 'NotYet' ? 'Off' : d.status}${d.half ? ' half' : ''}`} title={`${p.name}, ${d.date}: ${d.half ? 'Half-day leave' : LABEL[d.status]}${d.holiday ? ` (${d.holiday})` : ''}`} />)}
+              {/* Days worked: a half day, or the worked half of half-day leave, counts as half. */}
+              <td className="num" style={{ paddingLeft: 6 }}>{p.days.reduce((s, d) => s + (d.status === 'Present' || d.status === 'Late' ? 1 : d.status === 'HalfDay' || d.half ? 0.5 : 0), 0)}</td>
             </tr>
           ))}
         </tbody>

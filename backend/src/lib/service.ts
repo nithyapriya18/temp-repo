@@ -54,6 +54,7 @@ export async function monthDays(b: Business, users: User[], month: string) {
           timeIn: punches.find((p) => p.userId === u.id && p.date === date)?.time, mark: mark?.status, holiday: holidays.has(date) });
       const day: MonthDay = { date, status };
       if (status === 'Leave' && mark?.leaveTypeId) day.leaveTypeId = mark.leaveTypeId;
+      if (status === 'Leave' && mark?.half) day.half = true;
       if (holidays.has(date)) day.holiday = holidays.get(date);
       return day;
     }));
@@ -61,8 +62,8 @@ export async function monthDays(b: Business, users: User[], month: string) {
   return out;
 }
 
-/** One day of a person's month. `holiday` is the holiday's name, when the business had one that day. */
-export type MonthDay = { date: string; status: DayStatus; leaveTypeId?: string; holiday?: string };
+/** One day of a person's month. `holiday` is the holiday's name, when the business had one that day; `half` marks half-day leave. */
+export type MonthDay = { date: string; status: DayStatus; leaveTypeId?: string; half?: boolean; holiday?: string };
 
 /** Paid leave left per type at the start of a month: each type's yearly allowance minus leave marked earlier that year. */
 async function leaveLeftAt(b: Business, userId: string, month: string) {

@@ -2,7 +2,7 @@
 import type { Business, LeaveRequest, LeaveType, Prisma } from '@prisma/client';
 import { prisma } from './db.js';
 import { holidaySet } from './holidays.js';
-import { DEFAULT_LEAVE_TYPES, leaveLeft, leaveWorkingDays, monthsOf, rangesOverlap } from './rules.js';
+import { DEFAULT_LEAVE_TYPES, leaveAmount, leaveLeft, leaveWorkingDays, monthsOf, rangesOverlap } from './rules.js';
 
 /** Every business gets Casual (its old yearly paid leave), Sick and Unpaid the first time leave is used. */
 export async function ensureLeaveTypes(b: Business): Promise<LeaveType[]> {
@@ -20,13 +20,14 @@ export const defaultType = (types: LeaveType[]) => types.find((t) => t.isDefault
 
 /** Leave days already marked per type in [from, before). A plain owner Leave mark counts against the default type. */
 export async function leaveUsed(userId: string, types: LeaveType[], from: string, before: string) {
-  const marks = await prisma.dayMark.groupBy({ by: ['leaveTypeId'], where: { userId, status: 'Leave', date: { gte: from, lt: before } }, _count: true });
+  const marks = await prisma.dayMark.groupBy({ by: ['leaveTypeId', 'half'], where: { userId, status: 'Leave', date: { gte: from, lt: before } }, _count: true });
   const def = defaultType(types)?.id;
   const known = new Set(types.map((t) => t.id));
   const used: Record<string, number> = {};
   for (const m of marks) {
     const id = m.leaveTypeId && known.has(m.leaveTypeId) ? m.leaveTypeId : def;
-    if (id) used[id] = (used[id] ?? 0) + m._count;
+    // A half-day leave mark uses half a day of the allowance.
+    if (id) used[id] = (used[id] ?? 0) + m._count * (m.half ? 0.5 : 1);
   }
   return used;
 }
@@ -35,40 +36,45 @@ export async function leaveUsed(userId: string, types: LeaveType[], from: string
 export async function balances(b: Business, userId: string, year: string) {
   const types = await ensureLeaveTypes(b);
   const used = await leaveUsed(userId, types, `${year}-01-01`, `${Number(year) + 1}-01-01`);
-  const pending = await prisma.leaveRequest.groupBy({ by: ['leaveTypeId'], where: { userId, status: 'Requested', fromDate: { gte: `${year}-01-01`, lte: `${year}-12-31` } }, _sum: { days: true } });
+  const waiting = await prisma.leaveRequest.findMany({ where: { userId, status: 'Requested', fromDate: { gte: `${year}-01-01`, lte: `${year}-12-31` } }, select: { leaveTypeId: true, days: true, halfDay: true } });
+  const pending: Record<string, number> = {};
+  for (const w of waiting) pending[w.leaveTypeId] = (pending[w.leaveTypeId] ?? 0) + leaveAmount(w);
   return types.filter((t) => t.active || used[t.id]).map((t) => ({
     id: t.id, name: t.name, paid: t.paid, allowance: t.paid ? t.paidDaysPerYear : 0, used: used[t.id] ?? 0,
-    pending: pending.find((p) => p.leaveTypeId === t.id)?._sum.days ?? 0, left: leaveLeft(t, used[t.id] ?? 0),
+    pending: pending[t.id] ?? 0, left: leaveLeft(t, used[t.id] ?? 0),
   }));
 }
 
+/** `days` is what the leave uses (0.5 for a half day); `halfDay` says which. */
 export function leaveView(r: LeaveRequest & { leaveType: LeaveType; user?: { name: string } }) {
   return { id: r.id, userId: r.userId, name: r.user?.name, type: r.leaveType.name, leaveTypeId: r.leaveTypeId, paid: r.leaveType.paid, fromDate: r.fromDate, toDate: r.toDate,
-    days: r.days, reason: r.reason, status: r.status, requestedBy: r.requestedBy, decisionNote: r.decisionNote, createdAt: r.createdAt };
+    days: leaveAmount(r), halfDay: r.halfDay, reason: r.reason, status: r.status, requestedBy: r.requestedBy, decisionNote: r.decisionNote, createdAt: r.createdAt };
 }
 
 export class LeaveError extends Error { constructor(public status: number, message: string) { super(message); } }
 
 /**
  * Checks shared by asking and recording: a valid type, no overlap with other live leave, and no month whose
- * payslip is already saved. Returns the working days the leave covers.
+ * payslip is already saved. Returns the working days the leave covers, and `amount`: the leave days it uses
+ * (half of one day for half-day leave).
  */
-export async function checkLeave(b: Business, user: { id: string; name: string; joiningDate: string | null }, typeId: string, from: string, to: string, ignoreId?: string) {
+export async function checkLeave(b: Business, user: { id: string; name: string; joiningDate: string | null }, typeId: string, from: string, to: string, ignoreId?: string, halfDay = false) {
   const type = await prisma.leaveType.findFirst({ where: { id: typeId, businessId: b.id, active: true } });
   if (!type) throw new LeaveError(404, 'Pick a leave type.');
+  if (halfDay && from !== to) throw new LeaveError(400, 'A half day is one day. Pick the same first and last day.');
   const dates = leaveWorkingDays(from, to, b.weeklyOff, user.joiningDate, await holidaySet(b.id, from, to));
   const clash = await prisma.leaveRequest.findMany({ where: { userId: user.id, status: { in: ['Requested', 'Approved'] }, id: ignoreId ? { not: ignoreId } : undefined } });
   const hit = clash.find((c) => rangesOverlap(from, to, c.fromDate, c.toDate));
   if (hit) throw new LeaveError(409, `${hit.status === 'Approved' ? 'Leave is already approved' : 'A leave request is already waiting'} for ${hit.fromDate === hit.toDate ? hit.fromDate : `${hit.fromDate} to ${hit.toDate}`}.`);
   const saved = await prisma.payslip.findFirst({ where: { userId: user.id, status: 'Released', month: { in: monthsOf(from, to) } } });
   if (saved) throw new LeaveError(409, `${user.name}’s payslip for ${saved.month} is already saved, so leave in that month can’t change.`);
-  return { type, dates };
+  return { type, dates, amount: leaveAmount({ days: dates.length, halfDay }) };
 }
 
 /** Writes a Leave mark for each working day of an approved request (inside the caller's transaction). */
 export async function writeLeaveMarks(tx: Prisma.TransactionClient, r: LeaveRequest, typeName: string, dates: string[], byUserId: string) {
   for (const date of dates) {
-    const data = { status: 'Leave', note: `${typeName} leave`, byUserId, leaveTypeId: r.leaveTypeId, leaveRequestId: r.id };
+    const data = { status: 'Leave', note: `${r.halfDay ? 'Half-day ' : ''}${typeName} leave`, half: r.halfDay, byUserId, leaveTypeId: r.leaveTypeId, leaveRequestId: r.id };
     await tx.dayMark.upsert({ where: { userId_date: { userId: r.userId, date } }, create: { ...data, businessId: r.businessId, userId: r.userId, date }, update: data });
   }
 }

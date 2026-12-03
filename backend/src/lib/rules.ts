@@ -1,8 +1,9 @@
 // Pure rules: dates, lateness, day status, pay. No database here, so all of it is unit-tested.
 // Pay maths carried over from Montessori Management's payroll (Studio NPV, Nov 2026).
 
-export type DayStatus = 'Present' | 'Late' | 'Leave' | 'Absent' | 'Off' | 'Holiday' | 'NotYet';
-export const MARKS = ['Present', 'Late', 'Leave', 'Absent', 'Off'] as const;
+export type DayStatus = 'Present' | 'Late' | 'HalfDay' | 'Leave' | 'Absent' | 'Off' | 'Holiday' | 'NotYet';
+/** What the owner can mark a day as. A half day (came for half the day) is paid half. */
+export const MARKS = ['Present', 'Late', 'HalfDay', 'Leave', 'Absent', 'Off'] as const;
 
 const IST = 'Asia/Kolkata';
 export const todayIst = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: IST }).format(now);
@@ -70,8 +71,11 @@ export function professionalTaxMinor(grossMinor: number, month: string): number 
 export interface PayInput {
   monthlyMinor: number;
   month: string;
-  /** Status of every day of the month, in order. Leave days may say which leave type they count against. */
-  days: { date: string; status: DayStatus; leaveTypeId?: string | null }[];
+  /**
+   * Status of every day of the month, in order. Leave days may say which leave type they count against, and
+   * `half` on a Leave day means half-day leave: half the day is leave, the other half was worked.
+   */
+  days: { date: string; status: DayStatus; leaveTypeId?: string | null; half?: boolean }[];
   /** Paid leave days still left in the year before this month, for leave days with no (known) type. */
   paidLeaveLeft: number;
   /** Paid days still left per leave type before this month. An unpaid type has 0, so every day of it is unpaid. */
@@ -96,14 +100,18 @@ export function computePay(input: PayInput, upTo?: string) {
   for (const d of counted) {
     let paid = 1;
     if (d.status === 'Absent') paid = 0;
+    if (d.status === 'HalfDay') paid = 0.5;
     if (d.status === 'Leave') {
-      leaveUsed += 1;
+      const need = d.half ? 0.5 : 1;
+      leaveUsed += need;
       const key = d.leaveTypeId && d.leaveTypeId in pools ? d.leaveTypeId : null;
       const left = key ? pools[key] : defaultLeft;
-      if (left >= 1) { if (key) pools[key] -= 1; else defaultLeft -= 1; }
-      else paid = 0;
+      // Paid as far as the balance goes: a pool with half a day left pays half of a full leave day.
+      const covered = Math.min(Math.max(left, 0), need);
+      if (key) pools[key] -= covered; else defaultLeft -= covered;
+      paid = covered + (1 - need);
     }
-    if (paid === 0) unpaid += 1;
+    unpaid += 1 - paid;
     if (upTo && d.date <= upTo && d.status !== 'NotYet') paidSoFar += paid;
   }
   const total = working.length || 1;
@@ -205,13 +213,17 @@ export function leaveWorkingDays(from: string, to: string, weeklyOff: number, jo
 }
 
 /** Why a leave range can't be asked for, or null when it can. */
-export function leaveRangeProblem(from: string, to: string, workingDays: number): string | null {
+export function leaveRangeProblem(from: string, to: string, workingDays: number, halfDay = false): string | null {
   if (to < from) return 'The last day can’t be before the first day.';
+  if (halfDay && from !== to) return 'A half day is one day. Pick the same first and last day.';
   if (from.slice(0, 4) !== to.slice(0, 4)) return 'Leave can’t cross 31 December. Ask for the days in each year separately.';
   if (addDays(from, 60) < to) return 'Ask for at most 60 days at a time.';
   if (workingDays === 0) return 'Those days are all weekly offs or holidays, so no leave is needed.';
   return null;
 }
+
+/** How many leave days a request uses: a half-day request is one working day at 0.5. */
+export const leaveAmount = (r: { days: number; halfDay?: boolean | null }) => (r.halfDay ? Math.min(r.days, 1) * 0.5 : r.days);
 
 /** Paid days left in a type this year. Unpaid types have none. */
 export const leaveLeft = (t: { paid: boolean; paidDaysPerYear: number }, usedThisYear: number) => (t.paid ? Math.max(0, t.paidDaysPerYear - usedThisYear) : 0);

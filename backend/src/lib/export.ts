@@ -3,6 +3,7 @@ import type { Business } from '@prisma/client';
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import { prisma } from './db.js';
+import { leaveAmount } from './rules.js';
 
 export async function exportWorkbook(res: Response, b: Business) {
   const [users, punches, marks, slips, advances, leaves, claims, invoices, holidays] = await Promise.all([
@@ -29,7 +30,8 @@ export async function exportWorkbook(res: Response, b: Business) {
     users.map((u) => [u.name, u.mobile, u.role, u.designation ?? '', u.monthlySalaryMinor != null ? u.monthlySalaryMinor / 100 : '', u.joiningDate ?? '', u.active ? 'Yes' : 'No']));
   sheet('Punches', ['Date', 'Name', 'Step', 'Time', 'Metres from shop', 'Late reason'],
     punches.map((p) => [p.date, name.get(p.userId), p.kind, p.time, p.distanceMeters ?? '', p.lateReason ?? '']));
-  sheet('Owner marks', ['Date', 'Name', 'Mark', 'Note', 'Marked by'], marks.map((m) => [m.date, name.get(m.userId), m.status, m.note ?? '', name.get(m.byUserId) ?? '']));
+  const markName = (m: { status: string; half: boolean }) => (m.status === 'HalfDay' ? 'Half day' : m.status === 'Leave' && m.half ? 'Leave (half day)' : m.status);
+  sheet('Owner marks', ['Date', 'Name', 'Mark', 'Note', 'Marked by'], marks.map((m) => [m.date, name.get(m.userId), markName(m), m.note ?? '', name.get(m.byUserId) ?? '']));
   sheet('Payslips', ['Month', 'Name', 'Gross (Rs)', 'Paid days', 'Unpaid days', 'Unpaid cut (Rs)', 'Prof. tax (Rs)', 'Advance repaid (Rs)', 'Claims paid back (Rs)', 'Net (Rs)', 'Status'],
     slips.map((s) => [s.month, name.get(s.userId), s.grossMinor / 100, s.paidDays, s.unpaidDays, s.unpaidDeductionMinor / 100, s.professionalTaxMinor / 100, s.advanceDeductionMinor / 100, s.reimbursementMinor / 100, s.netMinor / 100, s.status]));
   sheet('Advances', ['Name', 'Amount (Rs)', 'Monthly repayment (Rs)', 'From month', 'Reason', 'Status', 'Asked by', 'Given on', 'Repaid (Rs)', 'Balance (Rs)'],
@@ -38,7 +40,7 @@ export async function exportWorkbook(res: Response, b: Business) {
   sheet('Advance repayments', ['Month', 'Name', 'Amount (Rs)'],
     advances.flatMap((a) => a.repayments.map((r) => [r.month, name.get(a.userId), r.amountMinor / 100])));
   sheet('Leave', ['Name', 'Type', 'Paid type', 'From', 'To', 'Working days', 'Reason', 'Status', 'Asked by', 'Owner note'],
-    leaves.map((l) => [name.get(l.userId), l.leaveType.name, l.leaveType.paid ? 'Yes' : 'No', l.fromDate, l.toDate, l.days, l.reason ?? '', l.status, l.requestedBy, l.decisionNote ?? '']));
+    leaves.map((l) => [name.get(l.userId), l.leaveType.name, l.leaveType.paid ? 'Yes' : 'No', l.fromDate, l.toDate, leaveAmount(l), l.reason ?? '', l.status, l.requestedBy, l.decisionNote ?? '']));
   sheet('Holidays', ['Date', 'Holiday'], holidays.map((h) => [h.date, h.name]));
   sheet('Expense claims', ['Bill date', 'Name', 'Type', 'Amount (Rs)', 'Note', 'Bill photo', 'Status', 'Paid with', 'Owner note'],
     claims.map((c) => [c.spentOn, name.get(c.userId), c.category, c.amountMinor / 100, c.note ?? '', c.photoType ? 'Yes' : 'No', c.status,

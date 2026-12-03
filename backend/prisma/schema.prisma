@@ -102,8 +102,10 @@ model DayMark {
   businessId String
   userId     String
   date       String
-  status     String // Present | Late | Leave | Absent | Off
+  status     String // Present | Late | HalfDay | Leave | Absent | Off
   note       String?
+  /// On a Leave mark: half-day leave (0.5 of the type's allowance; the other half was worked).
+  half       Boolean  @default(false)
   byUserId   String
   /// Set on Leave marks: which leave type it counts against (none = the business's default type).
   leaveTypeId    String?
@@ -210,6 +212,8 @@ model LeaveRequest {
   fromDate        String
   toDate          String
   days            Int // working days in the range (weekly offs skipped)
+  /// Half-day leave: one working day (from = to) that uses 0.5 of the allowance. See leaveAmount() in rules.ts.
+  halfDay         Boolean  @default(false)
   reason          String?
   status          String // Requested | Approved | Rejected | Cancelled
   requestedBy     String // Owner | Staff

@@ -222,7 +222,12 @@ describe('leaves, end to end', () => {
     await import('../scripts/demo.ts');
     const b = await prisma.business.findFirstOrThrow({ where: { name: 'Demo Textiles (demo)' } });
     const leaves = await prisma.leaveRequest.findMany({ where: { businessId: b.id }, include: { leaveType: true } });
-    expect(leaves.filter((l) => l.status === 'Approved').map((l) => l.leaveType.name).sort()).toEqual(['Casual', 'Unpaid']);
+    expect(leaves.filter((l) => l.status === 'Approved').map((l) => l.leaveType.name).sort()).toEqual(['Casual', 'Casual', 'Unpaid']);
+    // Half days: Meena's half-day Casual leave writes one half Leave mark; Arjun has a Half day mark.
+    const half = leaves.find((l) => l.halfDay)!;
+    expect(half).toMatchObject({ days: 1, status: 'Approved' });
+    expect(await prisma.dayMark.findMany({ where: { leaveRequestId: half.id }, select: { status: true, half: true } })).toEqual([{ status: 'Leave', half: true }]);
+    expect(await prisma.dayMark.count({ where: { businessId: b.id, status: 'HalfDay' } })).toBe(1);
     expect(leaves.filter((l) => l.status === 'Requested')).toHaveLength(1);
     const unpaid = leaves.find((l) => l.leaveType.name === 'Unpaid')!;
     expect(await prisma.dayMark.count({ where: { leaveRequestId: unpaid.id, status: 'Leave' } })).toBe(1);
@@ -234,7 +239,10 @@ describe('leaves, end to end', () => {
     expect(parsePhoto(`data:image/png;base64,${Buffer.from(withPhoto.photo!).toString('base64')}`)).toMatchObject({ type: 'image/png' });
     const { salaries } = await import('../src/lib/service.js');
     const prevMonth = claims.find((c) => c.status === 'Approved')!.payMonth!;
-    expect((await salaries(b, prevMonth)).find((r) => r.name === 'Kiran Desai')!.reimbursementMinor).toBe(45_000);
+    const prevRows = await salaries(b, prevMonth);
+    expect(prevRows.find((r) => r.name === 'Kiran Desai')!.reimbursementMinor).toBe(45_000);
+    // Arjun's half day shows as half a day on the salary row (whatever else the random demo days gave him).
+    expect(prevRows.find((r) => r.name === 'Arjun Gowda')!.unpaidDays % 1).toBe(0.5);
     // Billing: one Roll Call invoice for last month (all 8 staff tracked, ₹49 each), waiting to be marked as paid.
     const invoices = await prisma.invoice.findMany({ where: { businessId: b.id } });
     expect(invoices).toHaveLength(1);

@@ -86,7 +86,7 @@ owner.post('/marks', async (req, res) => {
   else await prisma.dayMark.upsert({ where: { userId_date: { userId: u.id, date: body.data.date } },
     create: { businessId: u.businessId, userId: u.id, date: body.data.date, status: body.data.status, note: body.data.note, byUserId: req.user!.id },
     // A hand mark replaces whatever an approved leave wrote on that day.
-    update: { status: body.data.status, note: body.data.note, byUserId: req.user!.id, leaveTypeId: null, leaveRequestId: null } });
+    update: { status: body.data.status, note: body.data.note, byUserId: req.user!.id, leaveTypeId: null, leaveRequestId: null, half: false } });
   await audit(u.businessId, req.user!.id, 'mark', `${u.name} ${body.data.date}: ${body.data.status}`);
   res.json({ ok: true });
 });
@@ -358,25 +358,26 @@ const leaveSend = (res: import('express').Response, e: unknown) => {
 
 /** The owner records leave directly (a phone call, a note on paper): it is approved at once. */
 owner.post('/leaves', async (req, res) => {
-  const body = z.object({ userId: z.string(), leaveTypeId: z.string(), fromDate: isoDate, toDate: isoDate, reason: z.string().trim().max(120).optional() }).safeParse(req.body);
+  const body = z.object({ userId: z.string(), leaveTypeId: z.string(), fromDate: isoDate, toDate: isoDate, halfDay: z.boolean().optional(), reason: z.string().trim().max(120).optional() }).safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: 'Pick the person, the leave type and the days.' });
   const b = await business(req.user!.businessId);
   const u = await prisma.user.findFirst({ where: { id: body.data.userId, businessId: b.id, role: 'Staff' } });
   if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
   const { fromDate, toDate } = body.data;
+  const halfDay = body.data.halfDay ?? false;
   try {
-    const { type, dates } = await checkLeave(b, u, body.data.leaveTypeId, fromDate, toDate);
-    const problem = leaveRangeProblem(fromDate, toDate, dates.length);
+    const { type, dates, amount } = await checkLeave(b, u, body.data.leaveTypeId, fromDate, toDate, undefined, halfDay);
+    const problem = leaveRangeProblem(fromDate, toDate, dates.length, halfDay);
     if (problem) return res.status(400).json({ error: problem });
-    const unpaid = await overBalance(b, u.id, type.id, fromDate, dates.length);
+    const unpaid = await overBalance(b, u.id, type.id, fromDate, amount);
     const r = await prisma.$transaction(async (tx) => {
-      const r = await tx.leaveRequest.create({ data: { businessId: b.id, userId: u.id, leaveTypeId: type.id, fromDate, toDate, days: dates.length, reason: body.data.reason || null,
+      const r = await tx.leaveRequest.create({ data: { businessId: b.id, userId: u.id, leaveTypeId: type.id, fromDate, toDate, days: dates.length, halfDay, reason: body.data.reason || null,
         status: 'Approved', requestedBy: 'Owner', decidedByUserId: req.user!.id } });
       await writeLeaveMarks(tx, r, type.name, dates, req.user!.id);
       return r;
     });
-    await audit(b.id, req.user!.id, 'leave.record', `${u.name} ${type.name} ${fromDate}${toDate !== fromDate ? ` to ${toDate}` : ''} (${dates.length} days)`);
-    res.status(201).json({ id: r.id, days: dates.length, unpaidDays: type.paid ? unpaid : dates.length });
+    await audit(b.id, req.user!.id, 'leave.record', `${u.name} ${type.name} ${fromDate}${toDate !== fromDate ? ` to ${toDate}` : ''} (${halfDay ? 'half day' : `${dates.length} days`})`);
+    res.status(201).json({ id: r.id, days: amount, unpaidDays: type.paid ? unpaid : amount });
   } catch (e) { leaveSend(res, e); }
 });
 
@@ -393,16 +394,16 @@ owner.post('/leaves/:id/decide', async (req, res) => {
     return res.json({ ok: true });
   }
   try {
-    const { dates } = await checkLeave(b, r.user, r.leaveTypeId, r.fromDate, r.toDate, r.id);
-    const unpaid = await overBalance(b, r.userId, r.leaveTypeId, r.fromDate, dates.length);
+    const { dates, amount } = await checkLeave(b, r.user, r.leaveTypeId, r.fromDate, r.toDate, r.id, r.halfDay);
+    const unpaid = await overBalance(b, r.userId, r.leaveTypeId, r.fromDate, amount);
     await prisma.$transaction(async (tx) => {
       // Only a request still waiting is approved, so two taps can't write it twice.
       const done = await tx.leaveRequest.updateMany({ where: { id: r.id, status: 'Requested' }, data: { status: 'Approved', days: dates.length, decidedByUserId: req.user!.id, decisionNote: body.data.note || null } });
       if (done.count !== 1) throw new LeaveError(409, 'This request has already been answered.');
       await writeLeaveMarks(tx, r, r.leaveType.name, dates, req.user!.id);
     });
-    await audit(b.id, req.user!.id, 'leave.approve', `${r.user.name} ${r.leaveType.name} ${r.fromDate} to ${r.toDate} (${dates.length} days)`);
-    res.json({ ok: true, days: dates.length, unpaidDays: r.leaveType.paid ? unpaid : dates.length });
+    await audit(b.id, req.user!.id, 'leave.approve', `${r.user.name} ${r.leaveType.name} ${r.fromDate} to ${r.toDate} (${r.halfDay ? 'half day' : `${dates.length} days`})`);
+    res.json({ ok: true, days: amount, unpaidDays: r.leaveType.paid ? unpaid : amount });
   } catch (e) { leaveSend(res, e); }
 });
 
