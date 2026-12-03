@@ -1,5 +1,6 @@
 // A clearly labelled DEMO shop for local testing only: "Demo Textiles". Never run against live.
 import { crc32, deflateSync } from 'node:zlib';
+import PDFDocument from 'pdfkit';
 import { hashPassword } from '../src/lib/auth.js';
 import { syncInvoices } from '../src/lib/billing.js';
 import { prisma } from '../src/lib/db.js';
@@ -134,6 +135,20 @@ await claim('Imran Shaikh', { spentOn: prev2Work[8], category: 'Travel', rupees:
 const staffIds = (await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff' }, select: { id: true } })).map((u) => u.id);
 await releasePayslips(await prisma.business.findUniqueOrThrow({ where: { id: b.id } }), prev2Month, staffIds, owner.id);
 
+// Profiles and papers: everyone has an emergency contact and most have bank details (made-up numbers). Ravi's offer
+// letter (a PDF the owner added) and his passbook photo (added by Ravi himself) are on file; Kiran has no bank
+// details yet, so the owner sees what is missing.
+const staffList = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff' }, orderBy: { mobile: 'asc' } });
+for (const [i, u] of staffList.entries()) {
+  await prisma.user.update({ where: { id: u.id }, data: { emergencyName: `${['Lakshmi', 'Suresh', 'Anand', 'Kavya', 'Ramesh', 'Geetha'][i % 6]} (family)`, emergencyMobile: `98450${String(10000 + i * 137).slice(-5)}`,
+    address: `${12 + i}, ${['3rd Cross, Jayanagar', 'BTM 2nd Stage', 'Wilson Garden', 'Banashankari 2nd Stage'][i % 4]}, Bengaluru`,
+    ...(u.name === 'Kiran Desai' ? {} : { bankAccount: `5010${String(40000000 + i * 7919).padStart(8, '0')}`, bankIfsc: ['HDFC0001234', 'SBIN0040411', 'CNRB0000567'][i % 3] }) } });
+}
+const letter = await demoLetterPdf('Ravi Kumar');
+await prisma.staffDocument.create({ data: { businessId: b.id, userId: ravi.id, kind: 'Letter', label: 'Offer letter (demo)', file: new Uint8Array(letter), fileType: 'application/pdf',
+  sizeBytes: letter.length, uploadedByUserId: owner.id } });
+await prisma.staffDocument.create({ data: { businessId: b.id, userId: ravi.id, kind: 'Bank', label: 'Passbook first page (demo)', file: new Uint8Array(bill), fileType: 'image/png', sizeBytes: bill.length, uploadedByUserId: ravi.id } });
+
 // Billing: the shop "signed up" at the start of the month before last (its free month), so last month has a
 // Roll Call invoice waiting to be marked as paid.
 const signup = new Date(`${nextMonth(prevMonth, -1)}-01T06:00:00Z`);
@@ -142,6 +157,20 @@ await syncInvoices(billed);
 
 console.log('Demo shop ready. Owner: 9000000001 / demo-pass-123. Staff: 9000000002 to 9000000013, same password. Manager: Priya, 9000000005.');
 await prisma.$disconnect();
+
+/** A one-page made-up offer letter as a PDF, so the demo has a paper on file. */
+function demoLetterPdf(name: string): Promise<Buffer> {
+  const doc = new PDFDocument({ size: 'A4', margin: 56 });
+  const parts: Buffer[] = [];
+  doc.on('data', (c: Buffer) => parts.push(c));
+  const done = new Promise<Buffer>((resolve) => doc.on('end', () => resolve(Buffer.concat(parts))));
+  doc.fontSize(18).text('Demo Textiles (demo)').moveDown(0.3).fontSize(10).fillColor('#555').text('14 Market Road, Jayanagar, Bengaluru 560041').moveDown(2);
+  doc.fillColor('#000').fontSize(12).text(`Dear ${name},`).moveDown()
+    .text('We are glad to offer you the post of Sales staff at our shop. Your monthly salary will be Rs 14,000, paid on the 1st of each month to your bank account. Shop hours are 09:30 to 18:30, with Sunday off.')
+    .moveDown().text('This letter is made-up demo data for Roll Call.').moveDown(2).text('Demo Owner');
+  doc.end();
+  return done;
+}
 
 /** A plain drawn "receipt" (white paper, grey text lines, a darker total line) as a small PNG, so the demo has a bill photo. */
 function demoBillPng(): Buffer {

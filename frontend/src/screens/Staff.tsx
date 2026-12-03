@@ -5,6 +5,7 @@ import { dayNameIn, monthNameIn, monthOnlyIn, type Key } from '../i18n';
 import { Icon, LangSwitch, Sheet, ThemeSwitch, useT } from '../ui';
 import { StaffAdvances } from './Advances';
 import { StaffClaims } from './Claims';
+import { StaffPapers } from './Documents';
 import { StaffLeaves } from './Leaves';
 
 interface Today { date: string; today?: string; night?: boolean; now: string; shiftStart: string; shiftName?: string | null; shiftEnd?: string; graceMinutes: number; radiusMeters: number; hasLocation: boolean; businessName: string;
@@ -231,6 +232,7 @@ export function StaffPay() {
       ))}
     </div>
     {open && <SlipSheet s={open} onClose={() => setOpen(null)} />}
+    <StaffPapers />
     <div className="card stack"><h2>{tr('language')}</h2><LangSwitch /></div>
     <div className="card stack"><h2>{tr('look')}</h2><ThemeSwitch /></div>
     <button className="link" onClick={async () => { await api('/auth/logout', {}); location.hash = ''; location.reload(); }}>{tr('signOut')}</button>

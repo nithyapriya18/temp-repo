@@ -54,6 +54,14 @@ export const MESSAGES = {
   photoType: 'Send the bill as a photo (JPEG, PNG or WebP).',
   noBillPhoto: 'No bill photo for this claim.',
   payslipNotFound: 'Payslip not found.',
+  // Documents
+  docForm: 'Pick what the paper is and add a photo or PDF of it.',
+  docBroken: 'The file didn’t come through. Try again.',
+  docTooLarge: 'The file is too large. Take a photo instead, or use a PDF under 1.5 MB.',
+  docType: 'Send a photo (JPEG, PNG or WebP) or a PDF.',
+  docTooMany: 'You can keep at most {n} papers. Remove an old one first.',
+  docGone: 'That paper isn’t there any more.',
+  docNotYours: 'The owner added this paper, so only the owner can remove it.',
 } as const;
 
 export type MessageCode = keyof typeof MESSAGES;

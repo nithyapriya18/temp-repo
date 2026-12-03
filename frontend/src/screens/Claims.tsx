@@ -146,7 +146,7 @@ function MineSheet({ c, onClose, onChanged }: { c: ClaimView; onClose: () => voi
 }
 
 /** Shrink a phone photo to at most 1400 px on its long side, as JPEG, so it uploads fast on a weak connection. */
-async function shrink(file: File, notAPhoto: string): Promise<string> {
+export async function shrink(file: File, notAPhoto: string): Promise<string> {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = () => reject(new Error(notAPhoto)); i.src = url; });

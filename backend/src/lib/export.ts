@@ -3,12 +3,13 @@ import type { Business } from '@prisma/client';
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import { prisma } from './db.js';
+import { DOC_KIND_TEXT, type DocKind } from './documents.js';
 import { clockAfter, isOvernight, allowanceList, asPayType, leaveAmount, MAIN_SHIFT_NAME, type PayType } from './rules.js';
 
 const PAY_WORDS: Record<PayType, string> = { Monthly: 'Month', Daily: 'Day', Hourly: 'Hour' };
 
 export async function exportWorkbook(res: Response, b: Business) {
-  const [users, punches, marks, slips, advances, leaves, claims, invoices, holidays, shifts] = await Promise.all([
+  const [users, punches, marks, slips, advances, leaves, claims, invoices, holidays, shifts, docs] = await Promise.all([
     prisma.user.findMany({ where: { businessId: b.id }, orderBy: { name: 'asc' } }),
     prisma.punch.findMany({ where: { businessId: b.id }, orderBy: [{ date: 'asc' }, { time: 'asc' }] }),
     prisma.dayMark.findMany({ where: { businessId: b.id }, orderBy: { date: 'asc' } }),
@@ -20,6 +21,7 @@ export async function exportWorkbook(res: Response, b: Business) {
     prisma.invoice.findMany({ where: { businessId: b.id }, orderBy: { month: 'asc' } }),
     prisma.holiday.findMany({ where: { businessId: b.id }, orderBy: { date: 'asc' } }),
     prisma.shift.findMany({ where: { businessId: b.id }, orderBy: [{ start: 'asc' }, { name: 'asc' }] }),
+    prisma.staffDocument.findMany({ where: { businessId: b.id }, select: { userId: true, kind: true, label: true, fileType: true, sizeBytes: true, uploadedByUserId: true, createdAt: true }, orderBy: { createdAt: 'asc' } }),
   ]);
   const name = new Map(users.map((u) => [u.id, u.name]));
   const wb = new ExcelJS.Workbook();
@@ -33,11 +35,20 @@ export async function exportWorkbook(res: Response, b: Business) {
   // PF / ESI: "Yes" when the business takes it and the person isn't left out; blank for the owner.
   const takes = (on: boolean, left: boolean, u: { role: string }) => (u.role !== 'Staff' ? '' : on && !left ? 'Yes' : 'No');
   // "Pay (Rs)" is a month's salary, or the rate a day or an hour, as "Paid by" says.
-  sheet('Staff', ['Name', 'Mobile', 'Role', 'Designation', 'Pay (Rs)', 'Joined', 'Active', 'Shift', 'PF', 'ESI', 'Allowances a month (Rs)', 'Allowances', 'Paid by'],
+  // Profile details and how many papers are on file go at the end, so the older columns keep their places.
+  const docCount = new Map<string, number>();
+  for (const d of docs) docCount.set(d.userId, (docCount.get(d.userId) ?? 0) + 1);
+  sheet('Staff', ['Name', 'Mobile', 'Role', 'Designation', 'Pay (Rs)', 'Joined', 'Active', 'Shift', 'PF', 'ESI', 'Allowances a month (Rs)', 'Allowances', 'Paid by',
+    'Bank account', 'IFSC', 'Emergency contact', 'Emergency mobile', 'Address', 'Papers on file'],
     users.map((u) => { const al = allowanceList(u.allowances);
       return [u.name, u.mobile, u.role === 'Staff' && u.isManager ? 'Manager' : u.role, u.designation ?? '', u.monthlySalaryMinor != null ? u.monthlySalaryMinor / 100 : '', u.joiningDate ?? '', u.active ? 'Yes' : 'No', u.role === 'Staff' ? shiftName(u.shiftId) : '',
         takes(b.pfEnabled, u.noPf, u), takes(b.esiEnabled, u.noEsi, u), al.reduce((s, a) => s + a.amountMinor, 0) / 100, al.map((a) => `${a.name} ${a.amountMinor / 100}`).join(', '),
-        u.role !== 'Staff' || u.monthlySalaryMinor == null ? '' : PAY_WORDS[asPayType(u.payType)]]; }));
+        u.role !== 'Staff' || u.monthlySalaryMinor == null ? '' : PAY_WORDS[asPayType(u.payType)],
+        // Text, so Excel keeps an account number's leading zeros and doesn't turn it into 1.23E+11.
+        u.bankAccount ?? '', u.bankIfsc ?? '', u.emergencyName ?? '', u.emergencyMobile ?? '', u.address ?? '', u.role === 'Staff' ? docCount.get(u.id) ?? 0 : '']; }));
+  sheet('Staff papers', ['Name', 'Paper', 'Label', 'File', 'Size (KB)', 'Added by', 'Added on'],
+    docs.map((d) => [name.get(d.userId), DOC_KIND_TEXT[d.kind as DocKind] ?? d.kind, d.label ?? '', d.fileType === 'application/pdf' ? 'PDF' : 'Photo', Math.max(1, Math.round(d.sizeBytes / 1024)),
+      name.get(d.uploadedByUserId) ?? '', d.createdAt.toISOString().slice(0, 10)]));
   sheet('Shifts', ['Shift', 'Starts', 'Ends', 'Hours (lunch included)', 'People'],
     [{ id: null, name: MAIN_SHIFT_NAME, start: b.shiftStart, minutes: b.shiftMinutes }, ...shifts].map((s) => [s.name, s.start, `${clockAfter(s.start, s.minutes)}${isOvernight(s) ? ' next day' : ''}`, s.minutes / 60,
       users.filter((u) => u.role === 'Staff' && u.active && (u.shiftId ?? null) === s.id).length]));

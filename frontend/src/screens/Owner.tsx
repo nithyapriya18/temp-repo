@@ -6,6 +6,7 @@ import { copy, Icon, Sheet, ThemeSwitch } from '../ui';
 import { OwnerAdvances } from './Advances';
 import { OwnerBilling } from './Billing';
 import { OwnerClaims } from './Claims';
+import { OwnerPapers } from './Documents';
 import { HolidaysCard } from './Holidays';
 import { LeaveTypesCard, OwnerLeaves } from './Leaves';
 import { ShiftsCard } from './Shifts';
@@ -308,7 +309,9 @@ type PayType = 'Monthly' | 'Daily' | 'Hourly';
 /** "₹700 a day"; a monthly salary is just the amount. */
 const payLabel = (minor: number, t: PayType | undefined) => `${rupees(minor)}${t === 'Daily' ? ' a day' : t === 'Hourly' ? ' an hour' : ''}`;
 interface StaffRow { id: string; name: string; mobile: string; designation: string | null; monthlySalaryMinor: number | null; payType?: PayType; joiningDate: string | null; active: boolean; mustChangePassword: boolean; shiftId: string | null; shiftName: string | null;
-  noPf?: boolean; noEsi?: boolean; allowances?: { name: string; amountMinor: number }[]; manager?: boolean }
+  noPf?: boolean; noEsi?: boolean; allowances?: { name: string; amountMinor: number }[]; manager?: boolean;
+  /** Profile details and how many papers are on file (owner only). */
+  emergencyName?: string | null; emergencyMobile?: string | null; address?: string | null; bankAccount?: string | null; bankIfsc?: string | null; documents?: number }
 interface ShiftOption { id: string; name: string; hours: string }
 /** Which of PF / ESI the business takes (the staff form shows a "leave out" choice only for those). */
 type Statutory = { pf: boolean; esi: boolean };
@@ -324,7 +327,8 @@ export function OwnerStaff() {
     {data.people.length === 0 && <p className="meta">Nobody yet. Add each person with their mobile number; they sign in on their own phone.</p>}
     {data.people.map((p) => (
       <button key={p.id} className="card row" style={{ textAlign: 'left', opacity: p.active ? 1 : .55 }} onClick={() => setEditing(p)}>
-        <div className="grow"><div style={{ fontWeight: 600 }}>{p.name}</div><div className="meta">{p.manager ? 'Manager · ' : ''}{p.designation ?? 'No role'}{p.shiftName ? ` · ${p.shiftName}` : ''} · {p.mobile}{p.mustChangePassword ? ' · hasn’t signed in yet' : ''}{p.active ? '' : ' · left'}</div></div>
+        <div className="grow"><div style={{ fontWeight: 600 }}>{p.name}</div><div className="meta">{p.manager ? 'Manager · ' : ''}{p.designation ?? 'No role'}{p.shiftName ? ` · ${p.shiftName}` : ''} · {p.mobile}{p.mustChangePassword ? ' · hasn’t signed in yet' : ''}{p.active ? '' : ' · left'}</div>
+          {p.active && (p.documents || (p.monthlySalaryMinor != null && !p.bankAccount)) ? <div className="meta" style={{ fontSize: 13 }}>{[p.documents ? `${p.documents} paper${p.documents === 1 ? '' : 's'}` : '', p.monthlySalaryMinor != null && !p.bankAccount ? 'no bank details' : ''].filter(Boolean).join(' · ')}</div> : null}</div>
         <span className="num" style={{ textAlign: 'right' }}>{p.monthlySalaryMinor != null ? payLabel(p.monthlySalaryMinor, p.payType) : 'No salary'}
           {p.allowances?.length ? <div className="meta">+{rupees(p.allowances.reduce((s, a) => s + a.amountMinor, 0))} allowances</div> : null}</span>
       </button>
@@ -345,7 +349,8 @@ export function OwnerStaff() {
 
 function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: StaffRow | null; shifts: ShiftOption[]; statutory: Statutory; onClose: () => void; onSaved: (issued?: { name: string; mobile: string; tempPassword: string }) => void }) {
   const [f, setF] = useState({ name: person?.name ?? '', mobile: person?.mobile ?? '', designation: person?.designation ?? '', salary: person?.monthlySalaryMinor != null ? String(person.monthlySalaryMinor / 100) : '', joiningDate: person?.joiningDate ?? '',
-    shiftId: person?.shiftId ?? '', payType: person?.payType ?? 'Monthly' });
+    shiftId: person?.shiftId ?? '', payType: person?.payType ?? 'Monthly',
+    emergencyName: person?.emergencyName ?? '', emergencyMobile: person?.emergencyMobile ?? '', address: person?.address ?? '', bankAccount: person?.bankAccount ?? '', bankIfsc: person?.bankIfsc ?? '' });
   const [takePf, setTakePf] = useState(!person?.noPf);
   const [takeEsi, setTakeEsi] = useState(!person?.noEsi);
   const [isManager, setIsManager] = useState(Boolean(person?.manager));
@@ -357,7 +362,9 @@ function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: St
   const filled = allowances.filter((a) => a.name.trim() || a.rupees.trim());
   const body = () => ({ name: f.name, mobile: f.mobile, designation: f.designation || undefined, monthlySalaryRupees: f.salary ? Math.round(Number(f.salary.replace(/[,\s₹]/g, ''))) : undefined, payType: f.payType, joiningDate: f.joiningDate || undefined,
     ...(shifts.length ? { shiftId: f.shiftId || null } : {}), ...(statutory.pf ? { noPf: !takePf } : {}), ...(statutory.esi ? { noEsi: !takeEsi } : {}),
-    allowances: filled.map((a) => ({ name: a.name.trim(), rupees: Number(a.rupees.replace(/[,\s₹]/g, '')) })) });
+    allowances: filled.map((a) => ({ name: a.name.trim(), rupees: Number(a.rupees.replace(/[,\s₹]/g, '')) })),
+    // Sent as typed (an empty box clears it); the server tidies spaces and capitals and checks the IFSC.
+    emergencyName: f.emergencyName, emergencyMobile: f.emergencyMobile, address: f.address, bankAccount: f.bankAccount, bankIfsc: f.bankIfsc });
   // ESI only covers monthly wages (salary + allowances) up to Rs 21,000; above that it is never taken, so say so instead of a dead switch.
   // (Only knowable for a monthly salary; day and hour pay is checked each month on what was paid.)
   const esiTooHigh = f.payType === 'Monthly' && Number(f.salary) + filled.reduce((s, a) => s + (Number(a.rupees.replace(/[,\s₹]/g, '')) || 0), 0) > 21000;
@@ -408,6 +415,18 @@ function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: St
         {person && f.shiftId !== (person.shiftId ?? '') && <p className="meta" style={{ margin: 0 }}>Late and overtime this month (and any month without saved payslips) will follow the new shift.</p>}
         {statutory.pf && <label className="row" style={{ gap: 8 }}><input id="staffPf" type="checkbox" checked={takePf} onChange={(e) => setTakePf(e.target.checked)} />Take PF from their salary (12%)</label>}
         {statutory.esi && <label className="row" style={{ gap: 8 }}><input id="staffEsi" type="checkbox" checked={takeEsi} onChange={(e) => setTakeEsi(e.target.checked)} />Take ESI from their salary (0.75%){esiTooHigh && takeEsi ? <span className="meta"> · not taken above ₹21,000 a month</span> : null}</label>}
+        <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0, gap: 10 }}>
+          <legend className="meta" style={{ padding: 0, marginBottom: 6 }}>Details (optional). {person ? person.name.split(' ')[0] : 'They'} can see these on My pay to check them; a manager can’t.</legend>
+          <div className="row" style={{ gap: 8 }}>
+            <label className="field grow"><span>Bank account number</span><input id="staffBank" value={f.bankAccount} onChange={set('bankAccount')} inputMode="numeric" autoComplete="off" placeholder="50100123456789" /></label>
+            <label className="field" style={{ width: 136 }}><span>IFSC</span><input id="staffIfsc" value={f.bankIfsc} onChange={set('bankIfsc')} autoComplete="off" autoCapitalize="characters" placeholder="SBIN0001234" maxLength={14} /></label>
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <label className="field grow"><span>Emergency contact</span><input id="staffEmergencyName" value={f.emergencyName} onChange={set('emergencyName')} maxLength={60} placeholder="Name and relation" /></label>
+            <label className="field" style={{ width: 136 }}><span>Their mobile</span><input id="staffEmergencyMobile" value={f.emergencyMobile} onChange={set('emergencyMobile')} inputMode="tel" placeholder="98450 12345" /></label>
+          </div>
+          <label className="field"><span>Home address</span><input id="staffAddress" value={f.address} onChange={set('address')} maxLength={200} /></label>
+        </fieldset>
         {person && <label className="row" style={{ gap: 8, alignItems: 'flex-start' }}><input id="staffManager" type="checkbox" checked={isManager} onChange={(e) => setIsManager(e.target.checked)} />
           <span>Manager<span className="meta" style={{ display: 'block' }}>Can mark days, fix punch times, and answer leave and bills for the team. Never sees pay, salaries, reports, billing or settings, and can’t answer for their own days.</span></span></label>}
         {error && <div className="error">{error}</div>}
@@ -417,6 +436,7 @@ function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: St
           <button type="button" className="link" onClick={toggle}>{person.active ? 'Mark as left' : 'Bring back'}</button>
         </div>}
       </form>
+      {person && <OwnerPapers personId={person.id} first={person.name.split(' ')[0]} />}
     </Sheet>
   );
 }

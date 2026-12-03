@@ -186,6 +186,12 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   moves straight from Today's "Still in" card to Month's "Days with no Out" list. Before, they dropped off both until
   05:00. This also works on the 1st, when yesterday is in last month. The flaky "too many tries" test is fixed
   (it ran past the 5 s limit under load). 357 tests.
+- 4 Dec (night build, round 36): staff profiles and papers. The owner's Staff sheet keeps each person's bank account,
+  IFSC, emergency contact and address, and their papers (Aadhaar or ID, PAN, bank passbook, photo, offer letter: a
+  photo or a PDF, up to 12 each). Staff see their own papers and details on My pay (bank number shown as ••••1234),
+  can add a paper and remove what they added. A manager sees none of it. Bank changes are logged with the last 4
+  digits only. The Excel export gets the details and a "Staff papers" sheet. Demo: Ravi has an offer letter and a
+  passbook photo; Kiran has no bank details yet. 372 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

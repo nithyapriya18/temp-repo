@@ -10,6 +10,7 @@ import { advanceView } from '../lib/advances.js';
 import { invoiceAmounts, invoiceDates, invoiceView, isValidGstin, PAY_METHODS, PLAN, refreshUnpaidBuyer, SELLER, staffTracked, syncInvoices } from '../lib/billing.js';
 import { sendInvoice } from '../lib/invoice.js';
 import { claimListSelect, claimView, payMonthFor, sendPhoto } from '../lib/claims.js';
+import { addDocument, cleanProfile, DOC_KIND_TEXT, DOC_KINDS, listDocuments, maskAccount, MAX_DOCS_PER_PERSON, profileView, removeDocument, sendDocument } from '../lib/documents.js';
 import { holidayMap, savedMonths } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveView, overBalance, writeLeaveMarks } from '../lib/leaves.js';
 import { clockAfter, nightSplit, allowanceList, asPayType, PAY_TYPES, payText, type PayType, hoursText, MAX_ALLOWANCES, type Allowance, leaveRangeProblem, MAIN_SHIFT_NAME, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, shiftHoursText, shiftProblem, timeNowIst, todayIst } from '../lib/rules.js';
@@ -214,7 +215,13 @@ const staffBody = z.object({ name: z.string().trim().min(2).max(60), mobile: z.s
   allowances: z.array(z.object({ name: z.string().trim().min(1, 'Give each allowance a name.').max(30, 'Keep allowance names under 30 letters.'),
     rupees: z.number({ message: 'Enter each allowance in whole rupees.' }).int('Enter each allowance in whole rupees.').min(1, 'An allowance must be at least ₹1.').max(1_000_000, 'An allowance can be at most ₹10,00,000.') }))
     .max(MAX_ALLOWANCES, `At most ${MAX_ALLOWANCES} allowances per person.`)
-    .refine((list) => new Set(list.map((a) => a.name.toLowerCase())).size === list.length, 'Two allowances have the same name.').optional() });
+    .refine((list) => new Set(list.map((a) => a.name.toLowerCase())).size === list.length, 'Two allowances have the same name.').optional(),
+  /** Profile details; an empty string or null clears one (checked and tidied by cleanProfile). */
+  emergencyName: z.string().max(60, 'Keep the emergency contact’s name under 60 letters.').nullable().optional(),
+  emergencyMobile: z.string().max(20).nullable().optional(),
+  address: z.string().max(200, 'Keep the address under 200 letters.').nullable().optional(),
+  bankAccount: z.string().max(30).nullable().optional(),
+  bankIfsc: z.string().max(20).nullable().optional() });
 
 /** A day or hour rate this big is almost surely a monthly salary typed into the wrong box. */
 const RATE_LIMIT_RUPEES: Record<PayType, number> = { Monthly: 10_000_000, Daily: 10_000, Hourly: 2_000 };
@@ -235,15 +242,17 @@ async function checkShiftId(businessId: string, shiftId: string | null | undefin
 }
 
 owner.get('/staff', async (req, res) => {
-  const [people, shifts, b] = await Promise.all([prisma.user.findMany({ where: { businessId: req.user!.businessId, role: 'Staff' }, orderBy: [{ active: 'desc' }, { name: 'asc' }] }),
-    listShifts(req.user!.businessId), business(req.user!.businessId)]);
+  const [people, shifts, b, docCounts] = await Promise.all([prisma.user.findMany({ where: { businessId: req.user!.businessId, role: 'Staff' }, orderBy: [{ active: 'desc' }, { name: 'asc' }] }),
+    listShifts(req.user!.businessId), business(req.user!.businessId),
+    prisma.staffDocument.groupBy({ by: ['userId'], where: { businessId: req.user!.businessId }, _count: { _all: true } })]);
+  const docsOf = new Map(docCounts.map((c) => [c.userId, c._count._all]));
   const team = people.map((p) => ({ id: p.id, name: p.name, mobile: p.mobile, designation: p.designation, joiningDate: p.joiningDate, active: p.active, manager: p.isManager,
     shiftId: p.shiftId, shiftName: shifts.find((s) => s.id === p.shiftId)?.name ?? null }));
   // A manager sees who is on the team (to record leave), never anyone's pay.
   if (req.user!.role !== 'Owner') return res.json({ shifts: shifts.map((s) => ({ id: s.id, name: s.name, hours: shiftHoursText(s) })), people: team });
   res.json({ pfEnabled: b.pfEnabled, esiEnabled: b.esiEnabled, shifts: shifts.map((s) => ({ id: s.id, name: s.name, hours: shiftHoursText(s) })),
     people: people.map((p, i) => ({ ...team[i], monthlySalaryMinor: p.monthlySalaryMinor, payType: asPayType(p.payType), mustChangePassword: p.mustChangePassword,
-      noPf: p.noPf, noEsi: p.noEsi, allowances: allowanceList(p.allowances) })) });
+      noPf: p.noPf, noEsi: p.noEsi, allowances: allowanceList(p.allowances), ...profileView(p), documents: docsOf.get(p.id) ?? 0 })) });
 });
 
 owner.post('/staff', async (req, res) => {
@@ -255,9 +264,11 @@ owner.post('/staff', async (req, res) => {
   const payType = body.data.payType ?? 'Monthly';
   const bad = payProblem(payType, body.data.monthlySalaryRupees);
   if (bad) return res.status(400).json({ error: bad });
+  const profile = cleanProfile(body.data);
+  if ('error' in profile) return res.status(400).json({ error: profile.error });
   if (await prisma.user.findUnique({ where: { mobile } })) return res.status(409).json({ error: 'Someone already signs in with this mobile number.' });
   const password = tempPassword();
-  const u = await prisma.user.create({ data: { businessId: req.user!.businessId, name: body.data.name, mobile, designation: body.data.designation,
+  const u = await prisma.user.create({ data: { businessId: req.user!.businessId, name: body.data.name, mobile, designation: body.data.designation, ...profile.data,
     monthlySalaryMinor: body.data.monthlySalaryRupees != null ? body.data.monthlySalaryRupees * 100 : null, payType, joiningDate: body.data.joiningDate ?? todayIst(),
     shiftId: body.data.shiftId ?? null, noPf: body.data.noPf ?? false, noEsi: body.data.noEsi ?? false, allowances: toAllowances(body.data.allowances) ?? [],
     passwordHash: await hashPassword(password), mustChangePassword: true } });
@@ -278,7 +289,9 @@ owner.patch('/staff/:id', async (req, res) => {
   const amountMinor = body.data.monthlySalaryRupees != null ? body.data.monthlySalaryRupees * 100 : u.monthlySalaryMinor;
   const bad = payProblem(payType, amountMinor == null ? null : amountMinor / 100);
   if (bad) return res.status(400).json({ error: bad });
-  await prisma.user.update({ where: { id: u.id }, data: { name: body.data.name, mobile: mobile ?? undefined, designation: body.data.designation, joiningDate: body.data.joiningDate, active: body.data.active,
+  const profile = cleanProfile(body.data);
+  if ('error' in profile) return res.status(400).json({ error: profile.error });
+  await prisma.user.update({ where: { id: u.id }, data: { ...profile.data, name: body.data.name, mobile: mobile ?? undefined, designation: body.data.designation, joiningDate: body.data.joiningDate, active: body.data.active,
     monthlySalaryMinor: body.data.monthlySalaryRupees != null ? body.data.monthlySalaryRupees * 100 : undefined, payType: body.data.payType, shiftId: body.data.shiftId,
     noPf: body.data.noPf, noEsi: body.data.noEsi, allowances: toAllowances(body.data.allowances), isManager: body.data.manager,
     sessionVersion: body.data.active === false ? { increment: 1 } : undefined } });
@@ -296,7 +309,44 @@ owner.patch('/staff/:id', async (req, res) => {
     ? ` (pay ${u.monthlySalaryMinor != null ? `${payText(u.monthlySalaryMinor, oldPayType)} → ` : ''}${payText(amountMinor, payType)})` : '';
   // Making someone a manager (or taking it back) changes what they can do, so it is called out too.
   const managerChange = body.data.manager !== undefined && body.data.manager !== u.isManager ? ` (${body.data.manager ? 'made manager' : 'no longer manager'})` : '';
-  await audit(u.businessId, req.user!.id, 'staff.edit', `${u.name}${payChange}${shiftChange}${statutory}${allowanceChange}${managerChange}`);
+  // A new bank account is where salary goes, so it is called out (last 4 digits only); other details just as "details".
+  const p = profile.data;
+  const newAccount = p.bankAccount !== undefined ? p.bankAccount : u.bankAccount;
+  const newIfsc = p.bankIfsc !== undefined ? p.bankIfsc : u.bankIfsc;
+  const bankChange = newAccount !== u.bankAccount || newIfsc !== u.bankIfsc ? ` (bank → ${newAccount ? maskAccount(newAccount) : 'none'}${newIfsc ? ` ${newIfsc}` : ''})` : '';
+  const detailsChange = (['emergencyName', 'emergencyMobile', 'address'] as const).some((k) => p[k] !== undefined && p[k] !== u[k]) ? ' (details)' : '';
+  await audit(u.businessId, req.user!.id, 'staff.edit', `${u.name}${payChange}${shiftChange}${statutory}${allowanceChange}${managerChange}${bankChange}${detailsChange}`);
+  res.json({ ok: true });
+});
+
+// ---- Staff documents (owner only: a manager never sees anyone's ID or bank papers) ----
+async function staffMember(req: { user?: { businessId: string } }, id: string) {
+  return prisma.user.findFirst({ where: { id, businessId: req.user!.businessId, role: 'Staff' }, select: { id: true, businessId: true, name: true } });
+}
+
+owner.get('/staff/:id/documents', async (req, res) => {
+  const u = await staffMember(req, req.params.id);
+  if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
+  res.json({ kinds: DOC_KINDS.map((k) => ({ id: k, name: DOC_KIND_TEXT[k] })), max: MAX_DOCS_PER_PERSON, documents: await listDocuments(u.businessId, u.id, req.user!.id) });
+});
+
+owner.post('/staff/:id/documents', async (req, res) => {
+  const u = await staffMember(req, req.params.id);
+  if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
+  const r = await addDocument(u, req.user!.id, req.body);
+  res.status(r.status).json(r.body);
+});
+
+owner.get('/documents/:id/file', async (req, res) => {
+  const d = await prisma.staffDocument.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId }, select: { file: true, fileType: true, kind: true } });
+  if (!d) return res.status(404).json({ error: 'That paper isn’t there any more.' });
+  sendDocument(res, d);
+});
+
+owner.delete('/documents/:id', async (req, res) => {
+  const d = await prisma.staffDocument.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId }, select: { id: true, businessId: true, kind: true, label: true, user: { select: { name: true } } } });
+  if (!d) return res.status(404).json({ error: 'That paper isn’t there any more.' });
+  await removeDocument(d, d.user.name, req.user!.id);
   res.json({ ok: true });
 });
 

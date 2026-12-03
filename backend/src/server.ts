@@ -9,8 +9,8 @@ import { staff } from './routes/staff.js';
 export const app = express();
 app.set('trust proxy', 1);
 app.use(helmet());
-// Only a new expense claim carries a bill photo; every other request stays small.
-app.post('/api/me/claims', express.json({ limit: '2200kb' }));
+// Only a new expense claim (bill photo) or a staff paper (photo or PDF) is big; every other request stays small.
+app.post(['/api/me/claims', '/api/me/documents', '/api/owner/staff/:id/documents'], express.json({ limit: '2200kb' }));
 app.use(express.json({ limit: '50kb' }));
 app.use(cookieParser());
 app.use(loadUser);

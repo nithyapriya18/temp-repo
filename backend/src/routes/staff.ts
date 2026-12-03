@@ -8,6 +8,7 @@ import { audit, prisma } from '../lib/db.js';
 import { holidayMap, upcomingHolidays } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, LeaveError, leaveView } from '../lib/leaves.js';
 import { claimListSelect, claimView, parsePhoto, sendPhoto } from '../lib/claims.js';
+import { addDocument, DOC_KINDS, listDocuments, MAX_DOCS_PER_PERSON, profileView, removeDocument, sendDocument } from '../lib/documents.js';
 import { addDays, clockAfter, isOvernight, nightSplit, workDate, allowanceList, asPayType, checkPlace, CLAIM_CATEGORIES, CLAIM_MAX_AGE_DAYS, claimProblem, isDayOff, isLate, LATE_REASON_MIN, lateOutOpen, leaveRangeProblem, outPastMidnight, nextMonth, reasonLetters, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendPayslip } from '../lib/payslip.js';
 import { business, monthDays, payFor, shiftFor } from '../lib/service.js';
@@ -240,6 +241,31 @@ staff.get('/claims/:id/photo', async (req, res) => {
   const c = await prisma.expenseClaim.findFirst({ where: { id: req.params.id, userId: req.user!.id }, select: { photo: true, photoType: true } });
   if (!c?.photo || !c.photoType) return res.status(404).json({ error: msg('noBillPhoto') });
   sendPhoto(res, c.photo, c.photoType);
+});
+
+// ---- My documents and details: what the owner keeps on file, so the person can check it and add a missing paper ----
+staff.get('/documents', async (req, res) => {
+  const u = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
+  res.json({ kinds: DOC_KINDS, max: MAX_DOCS_PER_PERSON, details: profileView(u), documents: await listDocuments(u.businessId, u.id, u.id) });
+});
+
+staff.post('/documents', async (req, res) => {
+  const r = await addDocument({ id: req.user!.id, businessId: req.user!.businessId, name: req.user!.name }, req.user!.id, req.body);
+  res.status(r.status).json(r.body);
+});
+
+staff.get('/documents/:id/file', async (req, res) => {
+  const d = await prisma.staffDocument.findFirst({ where: { id: req.params.id, userId: req.user!.id }, select: { file: true, fileType: true, kind: true } });
+  if (!d) return res.status(404).json({ error: msg('docGone') });
+  sendDocument(res, d);
+});
+
+staff.delete('/documents/:id', async (req, res) => {
+  const d = await prisma.staffDocument.findFirst({ where: { id: req.params.id, userId: req.user!.id }, select: { id: true, businessId: true, kind: true, label: true, uploadedByUserId: true } });
+  if (!d) return res.status(404).json({ error: msg('docGone') });
+  if (d.uploadedByUserId !== req.user!.id) return res.status(403).json({ error: msg('docNotYours') });
+  await removeDocument(d, req.user!.name, req.user!.id);
+  res.json({ ok: true });
 });
 
 staff.get('/payslips/:id.pdf', async (req, res) => {

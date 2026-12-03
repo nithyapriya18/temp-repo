@@ -44,6 +44,7 @@ model Business {
   claims        ExpenseClaim[]
   holidays      Holiday[]
   shifts        Shift[]
+  documents     StaffDocument[]
 }
 
 /// A named shift besides the business's main one (shiftStart + shiftMinutes on Business), e.g. "Evening" 14:00 for 8h.
@@ -100,18 +101,46 @@ model User {
   noEsi              Boolean   @default(false)
   /// Fixed monthly allowances on top of the salary: [{ name, amountMinor }], paid in proportion to paid days.
   allowances         Json      @default("[]")
+  /// Profile kept by the owner: who to call in an emergency, home address, and the bank account salary goes to.
+  /// The staff member sees their own (to check the bank details are right); a manager never does.
+  emergencyName      String?
+  emergencyMobile    String?
+  address            String?
+  bankAccount        String?
+  bankIfsc           String?
   createdAt          DateTime  @default(now())
 
-  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  shift    Shift?    @relation(fields: [shiftId], references: [id], onDelete: SetNull)
-  punches  Punch[]
-  marks    DayMark[]
-  payslips Payslip[]
-  advances Advance[]
-  leaves   LeaveRequest[]
-  claims   ExpenseClaim[]
+  business  Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  shift     Shift?          @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  punches   Punch[]
+  marks     DayMark[]
+  payslips  Payslip[]
+  advances  Advance[]
+  leaves    LeaveRequest[]
+  claims    ExpenseClaim[]
+  documents StaffDocument[]
 
   @@index([businessId])
+}
+
+/// A copy of a staff member's paper: ID proof, PAN, bank passbook, offer letter. A photo (JPEG, PNG, WebP) or a PDF.
+/// The owner and the person themselves can see it; a manager can't. The person can remove only what they added.
+model StaffDocument {
+  id               String   @id @default(cuid())
+  businessId       String
+  userId           String
+  kind             String // Aadhaar | PAN | Bank | Photo | Letter | Other
+  label            String?
+  file             Bytes
+  fileType         String // image/jpeg | image/png | image/webp | application/pdf
+  sizeBytes        Int
+  uploadedByUserId String
+  createdAt        DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model Punch {
