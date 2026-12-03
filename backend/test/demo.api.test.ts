@@ -101,6 +101,9 @@ describe('demo shop', () => {
     // Yesterday (when it was a working day) has his In and no Out, for the owner's "Still in" card.
     const y = punches.filter((p) => p.date === yesterday).map((p) => p.kind);
     expect(y.includes('Out')).toBe(false);
+    // Month's "Days with no Out": at most Suresh's open night (after 14:00), never noise from the demo's punches.
+    const now = await call(owner, '/owner/month');
+    for (const list of [grid.data.noOut, now.data.noOut]) expect(list.every((p: any) => p.id === suresh.id && p.date === yesterday)).toBe(true);
   });
 
   it('the month before last is saved for everyone who worked then, matching Salaries to the paisa', async () => {

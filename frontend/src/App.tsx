@@ -36,6 +36,9 @@ export function App() {
   useEffect(() => { refresh(); }, [refresh]);
   const owner = me?.user?.role === 'Owner';
   const [tab, go] = useHash(owner ? 'today' : 'punch');
+  // Salaries' "Fix them on Month" opens Month on the salary month, not the current one.
+  const [monthWanted, setMonthWanted] = useState<string | null>(null);
+  const openMonth = (m: string) => { setMonthWanted(m); go('month'); };
 
   if (!me) return <div className="app"><div className="main"><p className="meta">Loading…</p></div></div>;
   if (!me.user) return <Welcome onDone={refresh} />;
@@ -50,7 +53,7 @@ export function App() {
   if (reports) {
     screen = <OwnerReports go={go} />;
   } else if (owner) {
-    screen = { today: <OwnerToday me={me} go={go} />, month: <OwnerMonth go={go} />, salaries: <OwnerSalaries />, staff: <OwnerStaff />, settings: <OwnerSettings me={me} onSaved={refresh} /> }[current];
+    screen = { today: <OwnerToday me={me} go={go} />, month: <OwnerMonth go={go} start={monthWanted} />, salaries: <OwnerSalaries openMonth={openMonth} />, staff: <OwnerStaff />, settings: <OwnerSettings me={me} onSaved={refresh} /> }[current];
   } else if (manager && current === 'team') {
     screen = <OwnerToday me={me} go={go} />;
   } else if (manager && current === 'month') {

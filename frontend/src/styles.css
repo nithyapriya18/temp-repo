@@ -129,6 +129,9 @@ h2 { margin: 0; font: 400 22px/1.2 var(--display); }
 /* Overtime on a day: a small ink dot in the cell, readable on every status colour in light and dark. */
 .ot-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--ink); vertical-align: middle; }
 .ot-dot.inline { margin-right: 2px; }
+/* A day with an In and no Out: a dashed ink ring round the cell, so it shows on every status colour. */
+.mgrid td.d.noout { outline: 2px dashed var(--ink); outline-offset: -2px; }
+.noout-key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; outline: 2px dashed currentColor; outline-offset: -2px; margin-right: 4px; vertical-align: -1px; }
 
 /* Direction 4: money band */
 .band { background: var(--band); color: var(--on-band); border-radius: 0 0 28px 28px; margin: 0 calc(-1 * max(16px, env(safe-area-inset-left, 0px))); padding: 18px max(20px, env(safe-area-inset-left, 0px)) 22px; }

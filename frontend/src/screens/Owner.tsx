@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Me } from '../App';
 import { api, dayName, hours, LABEL, monthName, OT_RATES, readLocation, rupees, short } from '../api';
-import { stillInText, weekdayName } from '../stillin';
+import { noOutLine, noOutPayNote, stillInText, weekdayName } from '../stillin';
 import { copy, Icon, Sheet, ThemeSwitch } from '../ui';
 import { OwnerAdvances } from './Advances';
 import { OwnerBilling } from './Billing';
@@ -15,6 +15,8 @@ interface Person { id: string; name: string; designation: string | null; mobile:
   shift?: { id: string | null; name: string; start: string; end?: string; night?: boolean }; lateAfter?: string }
 /** Yesterday's row for someone still at work in the early hours (night shift, or a day shift past midnight). */
 interface StillIn extends Person { date: string; onLunch: boolean; shiftOver: boolean }
+/** A past day with an In and no Out (Month's list): that date's board row. */
+interface NoOut extends Person { date: string }
 
 const shiftDate = (iso: string, days: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
 const shiftMonth = (m: string, n: number) => { const d = new Date(`${m}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
@@ -166,12 +168,15 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
   </>;
 }
 
-export function OwnerMonth({ go, manager = false }: { go: (h: string) => void; manager?: boolean }) {
-  const [month, setMonth] = useState<string | null>(null);
-  const { data, error } = useLoad<{ month: string; people: { id: string; name: string; days: { date: string; status: Status; half?: boolean; holiday?: string; overtimeMinutes?: number }[] }[] }>(`/owner/month${month ? `?month=${month}` : ''}`);
+export function OwnerMonth({ go, manager = false, start = null }: { go: (h: string) => void; manager?: boolean; start?: string | null }) {
+  const [month, setMonth] = useState<string | null>(start);
+  const { data, error, load } = useLoad<{ month: string; people: { id: string; name: string; days: { date: string; status: Status; half?: boolean; holiday?: string; overtimeMinutes?: number; noOut?: boolean }[] }[]; noOut?: NoOut[] }>(`/owner/month${month ? `?month=${month}` : ''}`);
+  // A day with no Out opens the usual mark/fix sheet on that date.
+  const [fixing, setFixing] = useState<NoOut | null>(null);
   if (error) return <div className="error">{error}</div>;
   if (!data) return <p className="meta">Loading…</p>;
   const days = data.people[0]?.days ?? [];
+  const noOut = data.noOut ?? [];
   const holidays = [...new Map(data.people.flatMap((p) => p.days).filter((d) => d.holiday).map((d) => [d.date, d.holiday!])).entries()].sort();
   return <>
     <div className="top">
@@ -185,7 +190,20 @@ export function OwnerMonth({ go, manager = false }: { go: (h: string) => void; m
       {(['Present', 'Late', 'HalfDay', 'Leave', 'Absent', 'Off', 'Holiday'] as const).map((s) => <span key={s} className={`pill s-${s}`}>{LABEL[s]}</span>)}
       <span className="pill s-Leave half">Half-day leave</span>
       <span className="pill s-Off"><span className="ot-dot inline" aria-hidden="true" /> Overtime</span>
+      {noOut.length > 0 && <span className="pill s-Off"><span className="noout-key" aria-hidden="true" />No Out</span>}
     </div>
+    {noOut.length > 0 && (
+      <div className="card stack" aria-label="Days with no Out">
+        <div style={{ fontWeight: 700, fontSize: 14 }}>Days with no Out · {noOut.length}</div>
+        {noOut.map((p) => (
+          <button key={`${p.id}-${p.date}`} className="reg-row" style={{ gridTemplateColumns: '1fr auto' }} onClick={() => setFixing(p)}>
+            <span className="grow"><span style={{ display: 'block', fontWeight: 600 }}>{p.name}</span><span className="meta">{noOutLine(p)}</span></span>
+            <span className="pill s-Late">Add Out</span>
+          </button>
+        ))}
+        <p className="meta" style={{ margin: 0 }}>Without an Out the day has no hours, so overtime isn’t counted and hourly pay is nothing for that day. Tap a day and fix the Out time before you save payslips.</p>
+      </div>
+    )}
     {holidays.length > 0 && <p className="meta" style={{ margin: 0 }}>Holidays: {holidays.map(([d, n]) => `${Number(d.slice(8))} ${n}`).join(' · ')}</p>}
     <div className="card grid-wrap" style={{ padding: 10 }}>
       <table className="mgrid">
@@ -194,7 +212,7 @@ export function OwnerMonth({ go, manager = false }: { go: (h: string) => void; m
           {data.people.map((p) => (
             <tr key={p.id}>
               <td className="n">{p.name.split(' ')[0]}</td>
-              {p.days.map((d) => <td key={d.date} className={`d s-${d.status === 'NotYet' ? 'Off' : d.status}${d.half ? ' half' : ''}`} title={`${p.name}, ${d.date}: ${d.half ? 'Half-day leave' : LABEL[d.status]}${d.holiday ? ` (${d.holiday})` : ''}${d.overtimeMinutes ? `, overtime ${hours(d.overtimeMinutes)}` : ''}`}>{d.overtimeMinutes ? <span className="ot-dot" aria-hidden="true" /> : null}</td>)}
+              {p.days.map((d) => <td key={d.date} className={`d s-${d.status === 'NotYet' ? 'Off' : d.status}${d.half ? ' half' : ''}${d.noOut ? ' noout' : ''}`} title={`${p.name}, ${d.date}: ${d.half ? 'Half-day leave' : LABEL[d.status]}${d.holiday ? ` (${d.holiday})` : ''}${d.overtimeMinutes ? `, overtime ${hours(d.overtimeMinutes)}` : ''}${d.noOut ? ', no Out' : ''}`}>{d.overtimeMinutes ? <span className="ot-dot" aria-hidden="true" /> : null}</td>)}
               {/* Days worked: a half day, or the worked half of half-day leave, counts as half. */}
               <td className="num" style={{ paddingLeft: 6 }}>{p.days.reduce((s, d) => s + (d.status === 'Present' || d.status === 'Late' ? 1 : d.status === 'HalfDay' || d.half ? 0.5 : 0), 0)}</td>
               {/* Overtime hours this month, from In/Out punches past the shift and work on days off. */}
@@ -205,6 +223,7 @@ export function OwnerMonth({ go, manager = false }: { go: (h: string) => void; m
       </table>
     </div>
     <p className="meta" style={{ margin: 0 }}>To change a day, open {manager ? 'Team' : 'Today'}, go back to that date with the arrows, and tap the name.</p>
+    {fixing && <MarkSheet person={fixing} date={fixing.date} onClose={() => setFixing(null)} onSaved={load} />}
     {/* Reports show salary cost, so they stay with the owner. */}
     {!manager && <button className="btn soft" onClick={() => go('reports')}>Reports: attendance, late, overtime and salary cost by month</button>}
   </>;
@@ -213,9 +232,11 @@ export function OwnerMonth({ go, manager = false }: { go: (h: string) => void; m
 interface SalaryRow { userId: string; name: string; mobile: string; monthlyMinor: number; released: boolean; payslipId: string | null; netMinor: number; paidDays: number; unpaidDays: number; unpaidDeductionMinor: number; professionalTaxMinor: number; advanceDeductionMinor: number; reimbursementMinor: number; overtimeMinutes: number; overtimeMinor: number;
   pfMinor?: number; esiMinor?: number; pfEmployerMinor?: number; esiEmployerMinor?: number; allowanceMinor?: number; payType?: PayType; payRateMinor?: number; workedMinutes?: number;
   /** A saved payslip of someone no longer on Salaries (switched off since): shown read-only so the total matches what was paid. */
-  leftNote?: string | null }
+  leftNote?: string | null;
+  /** Days this month with an In and no Out, still to fix before saving. */
+  noOutDays?: number }
 
-export function OwnerSalaries() {
+export function OwnerSalaries({ openMonth }: { openMonth?: (month: string) => void }) {
   const [month, setMonth] = useState<string | null>(null);
   const { data, error, load } = useLoad<{ month: string; finished: boolean; businessName: string; rows: SalaryRow[]; totalMinor: number }>(`/owner/salaries${month ? `?month=${month}` : ''}`);
   const [msg, setMsg] = useState('');
@@ -229,6 +250,7 @@ export function OwnerSalaries() {
   };
   const waText = (r: SalaryRow) => encodeURIComponent(`Hello ${r.name.split(' ')[0]}, your ${monthName(data.month)} salary from ${data.businessName} is ${rupees(r.netMinor)} (${r.payType === 'Hourly' ? `${hours(r.workedMinutes ?? 0)} worked` : `${r.paidDays} paid days`}${r.unpaidDays ? `, ${r.unpaidDays} unpaid` : ''}${r.overtimeMinor ? `, including ${rupees(r.overtimeMinor)} for ${hours(r.overtimeMinutes)} overtime` : ''}${r.reimbursementMinor ? `, including ${rupees(r.reimbursementMinor)} for bills you paid` : ''}). Your payslip is in Roll Call under My pay.`);
   const pending = data.rows.filter((r) => !r.released);
+  const noOutTotal = pending.reduce((s, r) => s + (r.noOutDays ?? 0), 0);
   const leftCount = data.rows.filter((r) => r.leftNote).length;
   const staffText = `${data.rows.length - leftCount} staff${leftCount ? ` + ${leftCount} who left` : ''}`;
   // PF and ESI the business pays on top of the salaries above (not taken from anyone's pay).
@@ -254,6 +276,7 @@ export function OwnerSalaries() {
           <div style={{ fontWeight: 600 }}>{r.name}{r.leftNote && <span className="meta" style={{ fontWeight: 400 }}> · {r.leftNote}, payslip saved</span>}</div>
           <div className="meta">{r.payType === 'Hourly' ? <span style={{ whiteSpace: 'nowrap' }}>{hours(r.workedMinutes ?? 0)} at {payLabel(r.payRateMinor ?? 0, 'Hourly')}</span>
             : <>{r.paidDays} days paid{r.payType === 'Daily' ? ` at ${payLabel(r.payRateMinor ?? 0, 'Daily')}` : ''}</>}{r.unpaidDays ? <> · <span style={{ whiteSpace: 'nowrap' }}>{r.unpaidDays} unpaid (−{rupees(r.unpaidDeductionMinor)})</span></> : null}{r.overtimeMinutes ? <> · <span style={{ whiteSpace: 'nowrap' }}>OT {hours(r.overtimeMinutes)}{r.overtimeMinor ? ` +${rupees(r.overtimeMinor)}` : ' (not paid)'}</span></> : null}{r.allowanceMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Allowances +{rupees(r.allowanceMinor)}</span></> : null}{r.professionalTaxMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PT −{rupees(r.professionalTaxMinor)}</span></> : null}{r.pfMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PF −{rupees(r.pfMinor)}</span></> : null}{r.esiMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>ESI −{rupees(r.esiMinor)}</span></> : null}{r.advanceDeductionMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Advance −{rupees(r.advanceDeductionMinor)}</span></> : null}{r.reimbursementMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Bills +{rupees(r.reimbursementMinor)}</span></> : null}</div>
+          {!r.released && r.noOutDays ? <div className="meta" style={{ color: 'var(--bad)' }}>{noOutPayNote(r.payType, r.noOutDays)}</div> : null}
         </div>
         <div style={{ textAlign: 'right' }}>
           <div className="num" style={{ fontWeight: 700 }}>{rupees(r.netMinor)}</div>
@@ -264,6 +287,11 @@ export function OwnerSalaries() {
           : <button className="btn small" onClick={() => release([r.userId])}>Save</button>)}
       </div>
     ))}
+    {noOutTotal > 0 && (
+      <div className="error" style={{ display: 'block' }}>
+        {noOutTotal} day{noOutTotal === 1 ? '' : 's'} in {monthName(data.month)} {noOutTotal === 1 ? 'has' : 'have'} an In and no Out, so those hours aren’t counted. {openMonth ? <button className="link" style={{ color: 'inherit' }} onClick={() => openMonth(data.month)}>Fix them on Month</button> : 'Fix them on Month'}{data.finished ? ' before you save payslips.' : '.'}
+      </div>
+    )}
     {data.finished && pending.length > 0 && <button className="btn" onClick={() => release(pending.map((r) => r.userId))}>Save all {pending.length} payslips</button>}
     {data.finished && <p className="meta" style={{ margin: 0 }}>Saving a payslip fixes that month for the person: its days can’t change after. WhatsApp opens a ready message for you to send.</p>}
     {data.rows.length > 0 && <a className="btn soft" href={`/api/owner/salary-register.xlsx?month=${data.month}`} style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}>Salary register for {monthName(data.month)} (Excel)</a>}

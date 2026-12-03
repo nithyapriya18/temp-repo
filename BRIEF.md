@@ -168,6 +168,10 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   staff on shift ("Night · in at 22:05 · ends 6:00"), a night shift that ended with no Out (until 14:00), and day
   staff who stayed past midnight. Tapping one opens yesterday's sheet to fix the Out. Demo: Suresh (security) works
   Night 22:00–06:00 and forgot to punch out yesterday. 338 tests.
+- 4 Dec (night build, round 32): Month lists "Days with no Out" (an In and no Out that the phone can no longer
+  close: before yesterday, or yesterday after 05:00 / a night shift's split), oldest first; tap one to add the Out.
+  The grid rings those days. Salaries shows "2 days with no Out: overtime not counted" (hourly: "no hours paid")
+  and a warning with a link to Month before payslips are saved. 345 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

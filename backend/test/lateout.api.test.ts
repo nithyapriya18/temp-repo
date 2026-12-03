@@ -189,4 +189,37 @@ describe('staying past midnight on a day shift, end to end', () => {
     at('2026-11-15', '14:05');
     expect((await call<Board>(owner, '/owner/today')).data.stillIn).toEqual([]);
   });
+
+  it('Month lists days with no Out once the phone can’t close them; Salaries counts them; a fix or a saved payslip clears them', async () => {
+    type Month = { people: { id: string; days: { date: string; noOut?: boolean }[] }[]; noOut: { id: string; name: string; date: string; timeIn: string; punches: Record<string, string> }[] };
+    type Salaries = { rows: { userId: string; released: boolean; noOutDays: number }[] };
+    const meenaId = (await prisma.user.findFirstOrThrow({ where: { mobile: '9655555553' } })).id;
+    const month = () => call<Month>(owner, '/owner/month?month=2026-11');
+    const noOutDays = async () => Object.fromEntries((await call<Salaries>(owner, '/owner/salaries?month=2026-11')).data.rows.map((r) => [r.userId, r.noOutDays]));
+    // 13:55: Meena's Saturday night (no Out) is still on Today's "still in" card, so Month doesn't list it yet.
+    at('2026-11-15', '13:55');
+    let m = await month();
+    expect(m.data.noOut.map((p) => [p.id, p.date])).toEqual([[raviId, '2026-11-11'], [raviId, '2026-11-12']]);
+    // 14:05: the card has dropped it, so Month picks it up. Oldest first; each is that date's board row for the fix sheet.
+    at('2026-11-15', '14:05');
+    m = await month();
+    expect(m.data.noOut.map((p) => [p.id, p.date])).toEqual([[raviId, '2026-11-11'], [raviId, '2026-11-12'], [meenaId, '2026-11-14']]);
+    expect(m.data.noOut[0]).toMatchObject({ name: 'Ravi Kumar', timeIn: '09:40', punches: { In: '09:40' } });
+    // The grid marks the same days; Tuesday (with its 01:45 Out) and Meena's fixed Friday aren't marked.
+    expect(m.data.people.find((p) => p.id === raviId)!.days.filter((d) => d.noOut).map((d) => d.date)).toEqual(['2026-11-11', '2026-11-12']);
+    expect(m.data.people.find((p) => p.id === meenaId)!.days.filter((d) => d.noOut).map((d) => d.date)).toEqual(['2026-11-14']);
+    expect(await noOutDays()).toEqual({ [raviId]: 2, [meenaId]: 1 });
+
+    // The owner adds Wednesday's Out from the list: it goes away.
+    const fix = await call(owner, '/owner/punches', { userId: raviId, date: '2026-11-11', times: { In: '09:40', LunchOut: null, LunchIn: null, Out: '18:40' }, reason: 'forgot to punch out' }, 'PUT');
+    expect(fix.status).toBe(200);
+    expect((await month()).data.noOut.map((p) => [p.id, p.date])).toEqual([[raviId, '2026-11-12'], [meenaId, '2026-11-14']]);
+    expect(await noOutDays()).toEqual({ [raviId]: 1, [meenaId]: 1 });
+
+    // Once Ravi's November payslip is saved his days can't change, so they leave the list; Meena's stays.
+    at('2026-12-02', '10:00');
+    expect((await call(owner, '/owner/salaries/release', { month: '2026-11', userIds: [raviId] })).status).toBe(200);
+    expect((await month()).data.noOut.map((p) => [p.id, p.date])).toEqual([[meenaId, '2026-11-14']]);
+    expect(await noOutDays()).toEqual({ [raviId]: 0, [meenaId]: 1 });
+  });
 });

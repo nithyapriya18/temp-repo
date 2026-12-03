@@ -1,4 +1,4 @@
-// The owner's Today card for people still at work from yesterday. A plain module (no React, no browser APIs), so
+// The owner's Today card for people still at work from yesterday, and Month's list of days with no Out. A plain module (no React, no browser APIs), so
 // the backend's tests check its wording.
 
 const short = (hhmm?: string | null) => (hhmm ? hhmm.replace(/^0/, '') : '—');
@@ -20,6 +20,20 @@ export function stillInText(p: StillInRow): { line: string; pill: string; fix: b
       : { line: `${p.shift.name} · in at ${short(p.timeIn)} · ends ${short(p.shift.end)}${lunch}`, pill: 'On shift', fix: false };
   }
   return { line: `In at ${short(p.timeIn)} yesterday · stayed past midnight, no Out yet${lunch}`, pill: 'Stayed late', fix: true };
+}
+
+/** "Tue 10 Nov" for 2026-11-10. */
+export const shortDay = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+/** The line under a name in Month's "No Out" card: "Tue 10 Nov · in at 9:35 · Night". */
+export const noOutLine = (p: { date: string; timeIn: string | null; shift?: { id?: string | null; name: string } }) =>
+  `${shortDay(p.date)} · in at ${short(p.timeIn)}${p.shift?.id ? ` · ${p.shift.name}` : ''}`;
+
+/** What a missing Out costs on Salaries: hourly pay counts no hours for the day; other pay misses its overtime. */
+export function noOutPayNote(payType: string | undefined, days: number): string {
+  if (!days) return '';
+  const n = `${days} day${days === 1 ? '' : 's'} with no Out`;
+  return payType === 'Hourly' ? `${n}: no hours paid for ${days === 1 ? 'it' : 'them'}` : `${n}: overtime not counted`;
 }
 
 /** "Tuesday" for 2026-11-10. */

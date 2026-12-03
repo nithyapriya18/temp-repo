@@ -15,7 +15,7 @@ import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveV
 import { clockAfter, nightSplit, allowanceList, asPayType, PAY_TYPES, payText, type PayType, hoursText, MAX_ALLOWANCES, type Allowance, leaveRangeProblem, MAIN_SHIFT_NAME, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, shiftHoursText, shiftProblem, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendRegister } from '../lib/register.js';
 import { reportMonths, sendReport } from '../lib/reports.js';
-import { business, ClaimsChanged, dayBoard, listShifts, shiftFor, monthDays, registerRows, releasePayslips, stillInBoard } from '../lib/service.js';
+import { business, ClaimsChanged, dayBoard, listShifts, shiftFor, monthDays, noOutRows, registerRows, releasePayslips, stillInBoard } from '../lib/service.js';
 import { isoDate, isoMonth } from '../lib/validate.js';
 
 export const owner = Router();
@@ -314,7 +314,7 @@ owner.get('/month', async (req, res) => {
   const b = await business(req.user!.businessId);
   const users = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff', active: true }, orderBy: { name: 'asc' } });
   const days = await monthDays(b, users, month);
-  res.json({ month, people: users.map((u) => ({ id: u.id, name: u.name, days: days.get(u.id) })) });
+  res.json({ month, people: users.map((u) => ({ id: u.id, name: u.name, days: days.get(u.id) })), noOut: await noOutRows(b, days) });
 });
 
 owner.get('/salaries', async (req, res) => {

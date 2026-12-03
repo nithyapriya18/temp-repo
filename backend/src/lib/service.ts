@@ -5,7 +5,7 @@ import { activeAdvancesByUser } from './advances.js';
 import { claimsForMonth } from './claims.js';
 import { holidayMap } from './holidays.js';
 import { defaultType, ensureLeaveTypes, leaveUsed } from './leaves.js';
-import { addDays, clockAfter, crossesMidnight, isOvernight, nightShiftOver, nightSplit, stillInFromYesterday, advanceDeductions, allowanceList, asPayType, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, hoursText, isDayOff, leaveLeft, paidMinutes, payText, rupees, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
+import { addDays, clockAfter, crossesMidnight, isOvernight, nightShiftOver, outMissing, timeNowIst, nightSplit, stillInFromYesterday, advanceDeductions, allowanceList, asPayType, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, hoursText, isDayOff, leaveLeft, paidMinutes, payText, rupees, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
 
 export async function business(id: string) {
   return prisma.business.findUniqueOrThrow({ where: { id } });
@@ -70,6 +70,20 @@ export async function stillInBoard(b: Business, today: string, now: string) {
   });
 }
 
+/**
+ * The days in a month grid with an In and no Out, as that date's board rows (so the owner's mark/fix sheet opens on
+ * them), oldest first, each with its `date`. People whose payslip for the month is saved are left out: those days
+ * can't change any more.
+ */
+export async function noOutRows(b: Business, days: Map<string, MonthDay[]>) {
+  const flagged = [...days].flatMap(([userId, list]) => list.filter((d) => d.noOut).map((d) => ({ userId, date: d.date })));
+  const saved = flagged.length ? new Set((await prisma.payslip.findMany({ where: { businessId: b.id, status: 'Released', userId: { in: flagged.map((o) => o.userId) }, month: flagged[0].date.slice(0, 7) }, select: { userId: true } })).map((s) => s.userId)) : new Set<string>();
+  const open = flagged.filter((o) => !saved.has(o.userId));
+  const dates = [...new Set(open.map((o) => o.date))].sort();
+  const boards = new Map(await Promise.all(dates.map(async (d) => [d, await dayBoard(b, d)] as const)));
+  return dates.flatMap((date) => boards.get(date)!.filter((p) => open.some((o) => o.date === date && o.userId === p.id)).map((p) => ({ ...p, date })));
+}
+
 /** Status of each day of a month for some users. */
 export async function monthDays(b: Business, users: User[], month: string) {
   const dates = datesOfMonth(month);
@@ -81,6 +95,7 @@ export async function monthDays(b: Business, users: User[], month: string) {
     listShifts(b.id),
   ]);
   const today = todayIst();
+  const now = timeNowIst();
   const out = new Map<string, MonthDay[]>();
   for (const u of users) {
     // Late and overtime follow the person's current shift (saved payslips keep what they were).
@@ -101,6 +116,8 @@ export async function monthDays(b: Business, users: User[], month: string) {
       if (status === 'Leave' && mark?.half) day.half = true;
       if (holiday) day.holiday = holidays.get(date);
       if (dayOff) day.dayOff = true;
+      // Came in and never punched out: the owner should add the Out (see outMissing).
+      if (!beforeJoining && outMissing({ date, today, now, shift, status, timeIn, timeOut })) { day.noOut = true; day.timeIn = timeIn; }
       // A night shift, or a day-shift Out tapped after midnight: the hours go round midnight.
       const night = crossesMidnight(split, timeIn, timeOut);
       const ot = beforeJoining ? 0 : dayOvertimeMinutes({ timeIn, timeOut, shiftMinutes: shift.minutes, dayOff, mark: mark?.status, night });
@@ -118,9 +135,10 @@ export async function monthDays(b: Business, users: User[], month: string) {
 
 /**
  * One day of a person's month. `holiday` is the holiday's name, when the business had one that day; `half` marks
- * half-day leave; `dayOff` is the weekly off or a holiday; `overtimeMinutes` is that day's overtime, if any.
+ * half-day leave; `dayOff` is the weekly off or a holiday; `overtimeMinutes` is that day's overtime, if any; `noOut`
+ * marks a day with an In (`timeIn`) and no Out that the owner should fix.
  */
-export type MonthDay = { date: string; status: DayStatus; leaveTypeId?: string; half?: boolean; holiday?: string; dayOff?: boolean; overtimeMinutes?: number; workedMinutes?: number };
+export type MonthDay = { date: string; status: DayStatus; leaveTypeId?: string; half?: boolean; holiday?: string; dayOff?: boolean; overtimeMinutes?: number; workedMinutes?: number; noOut?: boolean; timeIn?: string };
 
 /** Paid leave left per type at the start of a month: each type's yearly allowance minus leave marked earlier that year. */
 async function leaveLeftAt(b: Business, userId: string, month: string) {
@@ -162,7 +180,8 @@ export async function salaries(b: Business, month: string) {
       unpaidDeductionMinor: pay.unpaidDeductionMinor, overtimeMinutes: pay.overtimeMinutes, overtimeMinor: pay.overtimeMinor,
       allowanceMinor: pay.allowanceMinor, allowanceLines: pay.allowanceLines, professionalTaxMinor: pay.professionalTaxMinor,
       pfMinor: pay.pfMinor, esiMinor: pay.esiMinor, pfEmployerMinor: pay.pfEmployerMinor, esiEmployerMinor: pay.esiEmployerMinor, advanceDeductionMinor: adv.totalMinor,
-      advanceLines: adv.lines, reimbursementMinor, claimLines, netMinor: pay.netMinor - adv.totalMinor + reimbursementMinor });
+      advanceLines: adv.lines, reimbursementMinor, claimLines, netMinor: pay.netMinor - adv.totalMinor + reimbursementMinor,
+      noOutDays: days.get(u.id)!.filter((d) => d.noOut).length });
   }
   return rows;
 }
@@ -177,7 +196,9 @@ function slipRow(u: User, slip: Payslip) {
     advanceLines: [] as { advanceId: string; amountMinor: number }[], reimbursementMinor: slip.reimbursementMinor,
     claimLines: [] as { claimId: string; amountMinor: number }[], netMinor: slip.netMinor,
     /** Set only on a saved payslip of someone no longer on Salaries: why they are shown read-only. */
-    leftNote: null as string | null };
+    leftNote: null as string | null,
+    /** Days this month with an In and no Out, still to fix (0 once the payslip is saved). */
+    noOutDays: 0 };
 }
 
 /** One person's line on Salaries (and the salary register). */

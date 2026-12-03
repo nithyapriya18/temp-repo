@@ -114,6 +114,21 @@ export const nightShiftOver = (now: string, shift: { start: string; minutes: num
   return toMinutes(now) >= end && toMinutes(now) < split;
 };
 
+/**
+ * A worked day with an In and no Out that the person can no longer close from the phone, so the owner should add the
+ * Out: any day before yesterday, or yesterday once the "still in" window has shut (a night shift's split; for a day
+ * shift 05:00 or the shift's start). Without the Out the day has no hours: no overtime, and nothing for hourly pay.
+ */
+export function outMissing(p: { date: string; today: string; now: string; shift: { start: string; minutes: number }; status: DayStatus; timeIn?: string | null; timeOut?: string | null }): boolean {
+  if (!p.timeIn || p.timeOut || p.date >= p.today) return false;
+  if (p.status !== 'Present' && p.status !== 'Late' && p.status !== 'HalfDay') return false;
+  if (p.date === addDays(p.today, -1)) {
+    const split = nightSplit(p.shift);
+    if (split != null ? toMinutes(p.now) < split : lateOutOpen(p.now, p.shift)) return false;
+  }
+  return true;
+}
+
 /** Why a shift can't be saved, or null. Same length rules as the main shift. It may run past midnight (a night shift). */
 export function shiftProblem(s: { name: string; start: string; minutes: number }): string | null {
   const name = s.name.trim();
