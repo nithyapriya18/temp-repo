@@ -113,7 +113,7 @@ export function StaffHome({ me }: { me: Me }) {
   </>;
 }
 
-interface Pay { month: string; monthlyMinor: number | null; earnedSoFarMinor: number; days: { date: string; status: string; half?: boolean; overtimeMinutes?: number }[];
+interface Pay { month: string; monthlyMinor: number | null; payType?: 'Monthly' | 'Daily' | 'Hourly'; workedMinutes?: number; earnedSoFarMinor: number; days: { date: string; status: string; half?: boolean; overtimeMinutes?: number }[];
   overtime?: { minutes: number; payMinor: number; rate: number }; allowances?: { name: string; amountMinor: number }[];
   counts: { present: number; late: number; halfDay?: number; leave: number; absent: number }; payslips: { id: string; month: string; netMinor: number; unpaidDays: number }[] }
 
@@ -128,7 +128,10 @@ export function StaffPay() {
       <div style={{ height: 12 }} />
       <div style={{ fontSize: 13, opacity: .85 }}>Earned so far in {monthName(p.month).split(' ')[0]}</div>
       <div className="big-money">{rupees(p.earnedSoFarMinor)}</div>
-      <div style={{ fontSize: 13, opacity: .85 }}>{p.monthlyMinor ? `of ${rupees(p.monthlyMinor)} a month` : 'The owner hasn’t added your salary yet'}</div>
+      <div style={{ fontSize: 13, opacity: .85 }}>{!p.monthlyMinor ? 'The owner hasn’t added your salary yet'
+        : p.payType === 'Daily' ? `at ${rupees(p.monthlyMinor)} a day worked`
+        : p.payType === 'Hourly' ? `${hours(p.workedMinutes ?? 0)} at ${rupees(p.monthlyMinor)} an hour`
+        : `of ${rupees(p.monthlyMinor)} a month`}</div>
       {p.monthlyMinor && p.allowances?.length ? <div style={{ fontSize: 13, opacity: .85 }}>plus {p.allowances.map((a) => `${a.name} ${rupees(a.amountMinor)}`).join(', ')}</div> : null}
     </div>
     <div className="counts">

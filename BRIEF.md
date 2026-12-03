@@ -109,6 +109,13 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   ESI (also for the Rs 21,000 ESI limit) but not PF. Salary rows, payslip PDF (one line per allowance), release audit,
   staff edit audit, My pay, Excel (Staff and Payslips columns); saved payslips keep each allowance by name. Demo:
   Kiran Travel ₹1,500, Sunita Food ₹800. 225 tests.
+- 4 Dec (night build, round 19): daily and hourly pay. Staff form → "Paid by": the month, the day (rate × paid
+  working days; weekly off and holidays unpaid; overtime at the day rate over the shift) or the hour (In to Out less
+  the punched lunch; overtime at the overtime rate but never below normal; leave unpaid). A rate over ₹10,000 a day or
+  ₹2,000 an hour is refused as a likely monthly figure. Salary rows, staff list, My pay, payslip PDF (rate, hours),
+  release and staff-edit audit, Excel (Staff "Pay (Rs)" + "Paid by"; Payslips "Paid by", "Rate", "Hours paid");
+  saved payslips keep the pay type and rate. Demo now has 10 staff: Lakshmi ₹650 a day, Rohan ₹110 an hour (staff
+  logins 9000000002 to 9000000011). 248 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

@@ -131,8 +131,28 @@ export function esiMinor(monthlyMinor: number, wagesMinor: number) {
   return { employee: upToRupee(wagesMinor * ESI_EMPLOYEE_RATE), employer: upToRupee(wagesMinor * ESI_EMPLOYER_RATE) };
 }
 
+// ---- Pay types ----------------------------------------------------------------------------------------------
+// Monthly: a fixed salary, cut for unpaid days. Daily: a rate for each paid working day (the weekly off and holidays
+// aren't paid). Hourly: a rate for each hour between In and Out, less the punched lunch break.
+export const PAY_TYPES = ['Monthly', 'Daily', 'Hourly'] as const;
+export type PayType = (typeof PAY_TYPES)[number];
+export const asPayType = (s: string | null | undefined): PayType => (PAY_TYPES as readonly string[]).includes(s ?? '') ? (s as PayType) : 'Monthly';
+/** "₹18,000 a month", "₹700 a day", "₹90 an hour". */
+export const payText = (amountMinor: number, payType: PayType) => `${rupees(amountMinor)} ${payType === 'Daily' ? 'a day' : payType === 'Hourly' ? 'an hour' : 'a month'}`;
+
+/** Minutes paid for an hourly day: In to Out, less the lunch break when both lunch punches are there. */
+export function paidMinutes(p: { timeIn?: string | null; lunchOut?: string | null; lunchIn?: string | null; timeOut?: string | null }): number {
+  const total = shiftWorkedMinutes(p.timeIn, p.timeOut);
+  if (!total) return 0;
+  const lunch = p.lunchOut && p.lunchIn ? Math.max(0, minutesOf(p.lunchIn) - minutesOf(p.lunchOut)) : 0;
+  return Math.max(0, total - lunch);
+}
+
 export interface PayInput {
+  /** The pay amount: the monthly salary, or the rate a day or an hour (see payType). */
   monthlyMinor: number;
+  /** How monthlyMinor is meant (default Monthly). */
+  payType?: PayType;
   /** Take PF / ESI for this person this month (the business has it on and the person isn't left out). */
   pf?: boolean;
   esi?: boolean;
@@ -141,7 +161,7 @@ export interface PayInput {
    * Status of every day of the month, in order. Leave days may say which leave type they count against, and
    * `half` on a Leave day means half-day leave: half the day is leave, the other half was worked.
    */
-  days: { date: string; status: DayStatus; leaveTypeId?: string | null; half?: boolean; dayOff?: boolean; overtimeMinutes?: number }[];
+  days: { date: string; status: DayStatus; leaveTypeId?: string | null; half?: boolean; dayOff?: boolean; overtimeMinutes?: number; workedMinutes?: number }[];
   /** Paid leave days still left in the year before this month, for leave days with no (known) type. */
   paidLeaveLeft: number;
   /** Paid days still left per leave type before this month. An unpaid type has 0, so every day of it is unpaid. */
@@ -183,8 +203,19 @@ export function allowanceShares(list: Allowance[], paidDays: number, workingDays
  * as paid when the person was present, late, on paid leave, or it is still to come (for "earned so far", use upTo).
  * Absent days and leave beyond the yearly allowance are unpaid. Overtime is paid on top at the business's rate.
  */
+const workingDaysOf = (input: PayInput) => input.days.filter((d) => d.status !== 'Off' && d.status !== 'Holiday' && !(d.dayOff && (d.status === 'Present' || d.status === 'Late')));
+
 export function computePay(input: PayInput, upTo?: string) {
-  const working = input.days.filter((d) => d.status !== 'Off' && d.status !== 'Holiday' && !(d.dayOff && (d.status === 'Present' || d.status === 'Late')));
+  const payType = input.payType ?? 'Monthly';
+  if (payType === 'Hourly') return hourlyPay(input);
+  // A day rate is the same maths as a monthly salary of rate × working days: paid working days earn the rate each,
+  // and overtime's hourly rate comes out as the day rate over the shift length.
+  if (payType === 'Daily') return { ...salaryPay({ ...input, monthlyMinor: input.monthlyMinor * workingDaysOf(input).length }, upTo), payType };
+  return salaryPay(input, upTo);
+}
+
+function salaryPay(input: PayInput, upTo?: string) {
+  const working = workingDaysOf(input);
   const counted = working.filter((d) => !input.joiningDate || d.date >= input.joiningDate);
   const pools: Record<string, number> = { ...(input.leaveLeftByType ?? {}) };
   let defaultLeft = input.paidLeaveLeft;
@@ -244,6 +275,64 @@ export function computePay(input: PayInput, upTo?: string) {
     esiEmployerMinor: esi.employer,
     netMinor: Math.max(grossMinor + overtimeMinor + allowanceMinor - unpaidDeductionMinor - pt - pf.employee - esi.employee, 0),
     earnedSoFarMinor: Math.round(((input.monthlyMinor + monthlyAllowances) * paidSoFar) / total) + overtimeMinor,
+    payType: 'Monthly' as PayType,
+    /** Hours paid, in minutes (hourly pay only). */
+    workedMinutes: 0,
+  };
+}
+
+/**
+ * Hourly pay: the rate for each minute between In and Out less the punched lunch (from punches only; fix a missing
+ * Out with a punch correction). Minutes past the shift are overtime, paid at the overtime rate but never below the
+ * normal rate (time worked is time paid). Leave and the owner's marks don't add hours, so leave is unpaid. There
+ * are no unpaid days to take off: what isn't worked isn't paid in the first place.
+ */
+function hourlyPay(input: PayInput) {
+  const rate = input.monthlyMinor;
+  const joined = (d: { date: string }) => !input.joiningDate || d.date >= input.joiningDate;
+  const days = input.days.filter(joined);
+  let regular = 0, overtime = 0;
+  for (const d of days) {
+    const worked = d.workedMinutes ?? 0;
+    const ot = Math.min(d.overtimeMinutes ?? 0, worked);
+    regular += worked - ot;
+    overtime += ot;
+  }
+  const counted = workingDaysOf(input).filter(joined);
+  const daysWorked = counted.filter((d) => (d.workedMinutes ?? 0) > 0).length;
+  const total = workingDaysOf(input).length || 1;
+  const grossMinor = Math.round((rate * regular) / 60);
+  const overtimeMinor = overtime ? Math.round((rate * overtime * Math.max(input.overtimeRate ?? 0, 1)) / 60) : 0;
+  const allowances = input.allowances ?? [];
+  // Allowances follow the days that had hours, over the month's working days.
+  const allowanceLines = allowanceShares(allowances, daysWorked, total);
+  const allowanceMinor = allowanceLines.reduce((s, a) => s + a.amountMinor, 0);
+  const pt = professionalTaxMinor(grossMinor + overtimeMinor + allowanceMinor, input.month);
+  const pf = input.pf ? pfMinor(grossMinor) : { employee: 0, employer: 0 };
+  // No fixed salary, so the ESI limit looks at what the month actually paid.
+  const monthlyAllowances = allowances.reduce((s, a) => s + a.amountMinor, 0);
+  const esi = input.esi ? esiMinor(grossMinor + overtimeMinor + monthlyAllowances, grossMinor + overtimeMinor + allowanceMinor) : { employee: 0, employer: 0 };
+  return {
+    grossMinor,
+    workingDays: counted.length,
+    paidDays: daysWorked,
+    unpaidDays: 0,
+    leaveUsed: days.filter((d) => d.status === 'Leave').reduce((s, d) => s + (d.half ? 0.5 : 1), 0),
+    unpaidDeductionMinor: 0,
+    overtimeMinutes: overtime,
+    overtimeMinor,
+    allowanceMinor,
+    allowanceLines,
+    professionalTaxMinor: pt,
+    pfMinor: pf.employee,
+    esiMinor: esi.employee,
+    pfEmployerMinor: pf.employer,
+    esiEmployerMinor: esi.employer,
+    netMinor: Math.max(grossMinor + overtimeMinor + allowanceMinor - pt - pf.employee - esi.employee, 0),
+    // Punches only exist up to now, so everything counted so far is earned so far.
+    earnedSoFarMinor: grossMinor + overtimeMinor + allowanceMinor,
+    payType: 'Hourly' as PayType,
+    workedMinutes: regular + overtime,
   };
 }
 

@@ -184,7 +184,7 @@ export function OwnerMonth() {
 }
 
 interface SalaryRow { userId: string; name: string; mobile: string; monthlyMinor: number; released: boolean; payslipId: string | null; netMinor: number; paidDays: number; unpaidDays: number; unpaidDeductionMinor: number; professionalTaxMinor: number; advanceDeductionMinor: number; reimbursementMinor: number; overtimeMinutes: number; overtimeMinor: number;
-  pfMinor?: number; esiMinor?: number; pfEmployerMinor?: number; esiEmployerMinor?: number; allowanceMinor?: number }
+  pfMinor?: number; esiMinor?: number; pfEmployerMinor?: number; esiEmployerMinor?: number; allowanceMinor?: number; payType?: PayType; payRateMinor?: number; workedMinutes?: number }
 
 export function OwnerSalaries() {
   const [month, setMonth] = useState<string | null>(null);
@@ -198,7 +198,7 @@ export function OwnerSalaries() {
     setErr(''); setMsg('');
     try { const r = await api<{ released: number }>('/owner/salaries/release', { month: data.month, userIds: ids }); setMsg(`${r.released} payslip${r.released === 1 ? '' : 's'} saved. Staff can see them under My pay.`); load(); } catch (e) { setErr((e as Error).message); }
   };
-  const waText = (r: SalaryRow) => encodeURIComponent(`Hello ${r.name.split(' ')[0]}, your ${monthName(data.month)} salary from ${data.businessName} is ${rupees(r.netMinor)} (${r.paidDays} paid days${r.unpaidDays ? `, ${r.unpaidDays} unpaid` : ''}${r.overtimeMinor ? `, including ${rupees(r.overtimeMinor)} for ${hours(r.overtimeMinutes)} overtime` : ''}${r.reimbursementMinor ? `, including ${rupees(r.reimbursementMinor)} for bills you paid` : ''}). Your payslip is in Roll Call under My pay.`);
+  const waText = (r: SalaryRow) => encodeURIComponent(`Hello ${r.name.split(' ')[0]}, your ${monthName(data.month)} salary from ${data.businessName} is ${rupees(r.netMinor)} (${r.payType === 'Hourly' ? `${hours(r.workedMinutes ?? 0)} worked` : `${r.paidDays} paid days`}${r.unpaidDays ? `, ${r.unpaidDays} unpaid` : ''}${r.overtimeMinor ? `, including ${rupees(r.overtimeMinor)} for ${hours(r.overtimeMinutes)} overtime` : ''}${r.reimbursementMinor ? `, including ${rupees(r.reimbursementMinor)} for bills you paid` : ''}). Your payslip is in Roll Call under My pay.`);
   const pending = data.rows.filter((r) => !r.released);
   // PF and ESI the business pays on top of the salaries above (not taken from anyone's pay).
   const employerMinor = data.rows.reduce((s, r) => s + (r.pfEmployerMinor ?? 0) + (r.esiEmployerMinor ?? 0), 0);
@@ -216,12 +216,13 @@ export function OwnerSalaries() {
     </div>
     {msg && <div className="okmsg">{msg}</div>}
     {err && <div className="error">{err}</div>}
-    {data.rows.length === 0 && <p className="meta">Add a monthly salary to each person under Staff to see salaries here.</p>}
+    {data.rows.length === 0 && <p className="meta">Add each person’s pay (by the month, day or hour) under Staff to see salaries here.</p>}
     {data.rows.map((r) => (
       <div key={r.userId} className="card row" style={{ padding: 12 }}>
         <div className="grow">
           <div style={{ fontWeight: 600 }}>{r.name}</div>
-          <div className="meta">{r.paidDays} days paid{r.unpaidDays ? <> · <span style={{ whiteSpace: 'nowrap' }}>{r.unpaidDays} unpaid (−{rupees(r.unpaidDeductionMinor)})</span></> : null}{r.overtimeMinutes ? <> · <span style={{ whiteSpace: 'nowrap' }}>OT {hours(r.overtimeMinutes)}{r.overtimeMinor ? ` +${rupees(r.overtimeMinor)}` : ' (not paid)'}</span></> : null}{r.allowanceMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Allowances +{rupees(r.allowanceMinor)}</span></> : null}{r.professionalTaxMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PT −{rupees(r.professionalTaxMinor)}</span></> : null}{r.pfMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PF −{rupees(r.pfMinor)}</span></> : null}{r.esiMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>ESI −{rupees(r.esiMinor)}</span></> : null}{r.advanceDeductionMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Advance −{rupees(r.advanceDeductionMinor)}</span></> : null}{r.reimbursementMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Bills +{rupees(r.reimbursementMinor)}</span></> : null}</div>
+          <div className="meta">{r.payType === 'Hourly' ? <span style={{ whiteSpace: 'nowrap' }}>{hours(r.workedMinutes ?? 0)} at {payLabel(r.payRateMinor ?? 0, 'Hourly')}</span>
+            : <>{r.paidDays} days paid{r.payType === 'Daily' ? ` at ${payLabel(r.payRateMinor ?? 0, 'Daily')}` : ''}</>}{r.unpaidDays ? <> · <span style={{ whiteSpace: 'nowrap' }}>{r.unpaidDays} unpaid (−{rupees(r.unpaidDeductionMinor)})</span></> : null}{r.overtimeMinutes ? <> · <span style={{ whiteSpace: 'nowrap' }}>OT {hours(r.overtimeMinutes)}{r.overtimeMinor ? ` +${rupees(r.overtimeMinor)}` : ' (not paid)'}</span></> : null}{r.allowanceMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Allowances +{rupees(r.allowanceMinor)}</span></> : null}{r.professionalTaxMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PT −{rupees(r.professionalTaxMinor)}</span></> : null}{r.pfMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PF −{rupees(r.pfMinor)}</span></> : null}{r.esiMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>ESI −{rupees(r.esiMinor)}</span></> : null}{r.advanceDeductionMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Advance −{rupees(r.advanceDeductionMinor)}</span></> : null}{r.reimbursementMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Bills +{rupees(r.reimbursementMinor)}</span></> : null}</div>
         </div>
         <div style={{ textAlign: 'right' }}>
           <div className="num" style={{ fontWeight: 700 }}>{rupees(r.netMinor)}</div>
@@ -239,7 +240,10 @@ export function OwnerSalaries() {
   </>;
 }
 
-interface StaffRow { id: string; name: string; mobile: string; designation: string | null; monthlySalaryMinor: number | null; joiningDate: string | null; active: boolean; mustChangePassword: boolean; shiftId: string | null; shiftName: string | null;
+type PayType = 'Monthly' | 'Daily' | 'Hourly';
+/** "₹700 a day"; a monthly salary is just the amount. */
+const payLabel = (minor: number, t: PayType | undefined) => `${rupees(minor)}${t === 'Daily' ? ' a day' : t === 'Hourly' ? ' an hour' : ''}`;
+interface StaffRow { id: string; name: string; mobile: string; designation: string | null; monthlySalaryMinor: number | null; payType?: PayType; joiningDate: string | null; active: boolean; mustChangePassword: boolean; shiftId: string | null; shiftName: string | null;
   noPf?: boolean; noEsi?: boolean; allowances?: { name: string; amountMinor: number }[] }
 interface ShiftOption { id: string; name: string; hours: string }
 /** Which of PF / ESI the business takes (the staff form shows a "leave out" choice only for those). */
@@ -257,7 +261,7 @@ export function OwnerStaff() {
     {data.people.map((p) => (
       <button key={p.id} className="card row" style={{ textAlign: 'left', opacity: p.active ? 1 : .55 }} onClick={() => setEditing(p)}>
         <div className="grow"><div style={{ fontWeight: 600 }}>{p.name}</div><div className="meta">{p.designation ?? 'No role'}{p.shiftName ? ` · ${p.shiftName}` : ''} · {p.mobile}{p.mustChangePassword ? ' · hasn’t signed in yet' : ''}{p.active ? '' : ' · left'}</div></div>
-        <span className="num" style={{ textAlign: 'right' }}>{p.monthlySalaryMinor != null ? rupees(p.monthlySalaryMinor) : 'No salary'}
+        <span className="num" style={{ textAlign: 'right' }}>{p.monthlySalaryMinor != null ? payLabel(p.monthlySalaryMinor, p.payType) : 'No salary'}
           {p.allowances?.length ? <div className="meta">+{rupees(p.allowances.reduce((s, a) => s + a.amountMinor, 0))} allowances</div> : null}</span>
       </button>
     ))}
@@ -277,7 +281,7 @@ export function OwnerStaff() {
 
 function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: StaffRow | null; shifts: ShiftOption[]; statutory: Statutory; onClose: () => void; onSaved: (issued?: { name: string; mobile: string; tempPassword: string }) => void }) {
   const [f, setF] = useState({ name: person?.name ?? '', mobile: person?.mobile ?? '', designation: person?.designation ?? '', salary: person?.monthlySalaryMinor != null ? String(person.monthlySalaryMinor / 100) : '', joiningDate: person?.joiningDate ?? '',
-    shiftId: person?.shiftId ?? '' });
+    shiftId: person?.shiftId ?? '', payType: person?.payType ?? 'Monthly' });
   const [takePf, setTakePf] = useState(!person?.noPf);
   const [takeEsi, setTakeEsi] = useState(!person?.noEsi);
   // Allowances as typed (rupees as text); empty rows are dropped when saving.
@@ -286,11 +290,12 @@ function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: St
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const setAllowance = (i: number, k: 'name' | 'rupees') => (e: React.ChangeEvent<HTMLInputElement>) => setAllowances(allowances.map((a, j) => (j === i ? { ...a, [k]: e.target.value } : a)));
   const filled = allowances.filter((a) => a.name.trim() || a.rupees.trim());
-  const body = () => ({ name: f.name, mobile: f.mobile, designation: f.designation || undefined, monthlySalaryRupees: f.salary ? Math.round(Number(f.salary)) : undefined, joiningDate: f.joiningDate || undefined,
+  const body = () => ({ name: f.name, mobile: f.mobile, designation: f.designation || undefined, monthlySalaryRupees: f.salary ? Math.round(Number(f.salary.replace(/[,\s₹]/g, ''))) : undefined, payType: f.payType, joiningDate: f.joiningDate || undefined,
     ...(shifts.length ? { shiftId: f.shiftId || null } : {}), ...(statutory.pf ? { noPf: !takePf } : {}), ...(statutory.esi ? { noEsi: !takeEsi } : {}),
     allowances: filled.map((a) => ({ name: a.name.trim(), rupees: Number(a.rupees.replace(/[,\s₹]/g, '')) })) });
   // ESI only covers monthly wages (salary + allowances) up to Rs 21,000; above that it is never taken, so say so instead of a dead switch.
-  const esiTooHigh = Number(f.salary) + filled.reduce((s, a) => s + (Number(a.rupees.replace(/[,\s₹]/g, '')) || 0), 0) > 21000;
+  // (Only knowable for a monthly salary; day and hour pay is checked each month on what was paid.)
+  const esiTooHigh = f.payType === 'Monthly' && Number(f.salary) + filled.reduce((s, a) => s + (Number(a.rupees.replace(/[,\s₹]/g, '')) || 0), 0) > 21000;
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setError('');
     try {
@@ -306,7 +311,17 @@ function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: St
         <label className="field"><span>Name</span><input id="staffName" value={f.name} onChange={set('name')} required /></label>
         <label className="field"><span>Mobile number (they sign in with it)</span><input id="staffMobile" value={f.mobile} onChange={set('mobile')} inputMode="tel" required /></label>
         <label className="field"><span>Role (optional)</span><input id="staffRole" value={f.designation} onChange={set('designation')} placeholder="Sales, Cashier, Tailor…" /></label>
-        <label className="field"><span>Monthly salary in rupees</span><input id="staffSalary" value={f.salary} onChange={set('salary')} inputMode="numeric" placeholder="14000" /></label>
+        <label className="field"><span>Paid by</span>
+          <select id="staffPayType" value={f.payType} onChange={set('payType')}>
+            <option value="Monthly">The month (fixed salary)</option>
+            <option value="Daily">The day (rate for each day worked)</option>
+            <option value="Hourly">The hour (from In and Out punches)</option>
+          </select>
+        </label>
+        <label className="field"><span>{f.payType === 'Daily' ? 'Rate for one day, in rupees' : f.payType === 'Hourly' ? 'Rate for one hour, in rupees' : 'Monthly salary in rupees'}</span>
+          <input id="staffSalary" value={f.salary} onChange={set('salary')} inputMode="numeric" placeholder={f.payType === 'Daily' ? '700' : f.payType === 'Hourly' ? '90' : '14000'} /></label>
+        {f.payType === 'Daily' && <p className="meta" style={{ margin: 0 }}>Paid for each working day they come or are on paid leave. The weekly off and holidays aren’t paid; work on them counts as overtime.</p>}
+        {f.payType === 'Hourly' && <p className="meta" style={{ margin: 0 }}>Paid for the time from In to Out, less lunch. Fix a missed Out under Today so the hours count. Leave isn’t paid.</p>}
         <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0, gap: 8 }}>
           <legend className="meta" style={{ padding: 0, marginBottom: 6 }}>Allowances each month (travel, food…), on top of the salary. An unpaid day cuts them like the salary.</legend>
           {allowances.map((a, i) => (

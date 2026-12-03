@@ -3,7 +3,7 @@
 import type { Business, Payslip, User } from '@prisma/client';
 import type { Response } from 'express';
 import PDFDocument from 'pdfkit';
-import { allowanceList, hoursText } from './rules.js';
+import { allowanceList, asPayType, hoursText } from './rules.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
@@ -42,16 +42,23 @@ export function sendPayslip(res: Response, slip: Payslip, user: User, b: Busines
   doc.moveTo(left, doc.y + 10).lineTo(left + width, doc.y + 10).strokeColor(line).stroke();
   doc.moveDown(1.5);
   const rows: [string, string][] = [['Employee', user.name], ['Designation', user.designation ?? '-'], ['Mobile', user.mobile], ['Working days', String(slip.workingDays)], ['Paid days', String(slip.paidDays)], ['Unpaid days', String(slip.unpaidDays)]];
+  const payType = asPayType(slip.payType);
+  const per = payType === 'Daily' ? 'a day' : 'an hour';
+  if (payType !== 'Monthly' && slip.payRateMinor != null) rows.splice(3, 0, ['Pay', `${inr(slip.payRateMinor)} ${per}`]);
+  if (payType === 'Hourly') rows.push(['Hours paid', hoursText(slip.workedMinutes)]);
   if (slip.overtimeMinutes) rows.push(['Overtime', `${hoursText(slip.overtimeMinutes)}${slip.overtimeMinor ? '' : ' (recorded, not paid)'}`]);
   for (const [k, v] of rows) { const yy = doc.y; doc.fillColor(muted).text(k, left, yy); doc.fillColor(ink).text(v, left + 160, yy); doc.moveDown(0.4); }
   doc.moveDown(1);
-  const table: [string, number, boolean][] = [['Monthly salary (earned share)', slip.grossMinor, false]];
+  const first = payType === 'Hourly' ? `Pay for ${hoursText(Math.max(slip.workedMinutes - slip.overtimeMinutes, 0))}` : payType === 'Daily' ? `Pay for ${slip.workingDays} working days` : 'Monthly salary (earned share)';
+  const table: [string, number, boolean][] = [[first, slip.grossMinor, false]];
   if (slip.overtimeMinor) table.push([`Overtime pay (${hoursText(slip.overtimeMinutes)})`, slip.overtimeMinor, false]);
   // Each allowance by name, as it was when the payslip was saved (an older payslip has only the total).
   const allowances = allowanceList(slip.allowanceLines);
   if (allowances.length) for (const a of allowances) table.push([`${a.name} allowance`, a.amountMinor, false]);
   else if (slip.allowanceMinor) table.push(['Allowances', slip.allowanceMinor, false]);
-  table.push(['Unpaid days', -slip.unpaidDeductionMinor, true], ['Professional tax', -slip.professionalTaxMinor, true]);
+  // Hourly pay has no unpaid days to take off (hours not worked were never added).
+  if (payType !== 'Hourly') table.push(['Unpaid days', -slip.unpaidDeductionMinor, true]);
+  table.push(['Professional tax', -slip.professionalTaxMinor, true]);
   if (slip.pfMinor) table.push(['Provident fund (PF, 12%)', -slip.pfMinor, true]);
   if (slip.esiMinor) table.push(['ESI (0.75%)', -slip.esiMinor, true]);
   if (slip.advanceDeductionMinor) table.push(['Advance repayment', -slip.advanceDeductionMinor, true]);

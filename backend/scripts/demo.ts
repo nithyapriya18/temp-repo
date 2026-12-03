@@ -11,7 +11,9 @@ await prisma.business.deleteMany({ where: { name: 'Demo Textiles (demo)' } });
 const b = await prisma.business.create({ data: { name: 'Demo Textiles (demo)', latitude: 12.9255, longitude: 77.5937, shiftStart: '09:30', weeklyOff: 0 } });
 const pw = await hashPassword('demo-pass-123');
 await prisma.user.create({ data: { businessId: b.id, role: 'Owner', name: 'Demo Owner', mobile: '9000000001', passwordHash: pw } });
-const people = [['Sunita Rao', 'Cashier', 18000], ['Ravi Kumar', 'Sales', 14000], ['Imran Shaikh', 'Sales', 14000], ['Priya Nair', 'Accounts', 26000], ['Arjun Gowda', 'Stock room', 12000], ['Meena Pillai', 'Sales', 14000], ['Kiran Desai', 'Delivery', 11000], ['Faisal Khan', 'Tailor', 16000]] as const;
+const people = [['Sunita Rao', 'Cashier', 18000], ['Ravi Kumar', 'Sales', 14000], ['Imran Shaikh', 'Sales', 14000], ['Priya Nair', 'Accounts', 26000], ['Arjun Gowda', 'Stock room', 12000], ['Meena Pillai', 'Sales', 14000], ['Kiran Desai', 'Delivery', 11000], ['Faisal Khan', 'Tailor', 16000],
+  // Pay types: Lakshmi is paid by the day (₹650 for each day worked), Rohan by the hour (₹110, from his punches).
+  ['Lakshmi Devi', 'Helper', 650, 'Daily'], ['Rohan Shetty', 'Packing', 110, 'Hourly']] as const;
 const today = todayIst();
 const prev = new Date(); prev.setUTCDate(1); prev.setUTCMonth(prev.getUTCMonth() - 1);
 // Holidays: one last month (the shop was shut, nobody punched) and one coming up soon.
@@ -22,10 +24,10 @@ const dates = [...datesOfMonth(prev.toISOString().slice(0, 7)), ...datesOfMonth(
 let n = 2;
 // Shifts: Imran works the Evening shift (12:00 for 9 hours, till 21:00), so his day runs 2½ hours later than the main 09:30 shift.
 const eveningShift = await prisma.shift.create({ data: { businessId: b.id, name: 'Evening', start: '12:00', minutes: 540 } });
-for (const [name, designation, salary] of people) {
+for (const [name, designation, salary, payType = 'Monthly'] of people) {
   const shiftId = name === 'Imran Shaikh' ? eveningShift.id : null;
   const later = shiftId ? 150 : 0;
-  const u = await prisma.user.create({ data: { businessId: b.id, name, designation, mobile: `90000000${String(n++).padStart(2, '0')}`, passwordHash: pw, monthlySalaryMinor: salary * 100, joiningDate: '2026-01-01', shiftId } });
+  const u = await prisma.user.create({ data: { businessId: b.id, name, designation, mobile: `90000000${String(n++).padStart(2, '0')}`, passwordHash: pw, monthlySalaryMinor: salary * 100, payType, joiningDate: '2026-01-01', shiftId } });
   for (const date of dates) {
     const r = (date.charCodeAt(9) * 7 + name.length * 13) % 29;
     if (r === 0) continue; // absent
@@ -35,6 +37,9 @@ for (const [name, designation, salary] of people) {
     // Out at the end of the day. The tailor stays late on busy days (overtime); everyone else leaves on time.
     const late = name === 'Faisal Khan' && r % 4 === 0;
     await prisma.punch.create({ data: { businessId: b.id, userId: u.id, date, kind: 'Out', time: late ? '20:45' : addMinutes(`18:${String(35 + (r % 10)).padStart(2, '0')}`, later), distanceMeters: 18 + r, accuracyMeters: 15 } });
+    // Rohan (hourly) punches his lunch, so his paid hours leave out the 45 minutes.
+    if (payType === 'Hourly') await prisma.punch.createMany({ data: [{ businessId: b.id, userId: u.id, date, kind: 'LunchOut', time: '13:30', distanceMeters: 20, accuracyMeters: 15 },
+      { businessId: b.id, userId: u.id, date, kind: 'LunchIn', time: '14:15', distanceMeters: 20, accuracyMeters: 15 }] });
   }
 }
 // Overtime: paid at time and a half here. Kiran also worked four hours on a Sunday last month (all of it overtime).
@@ -109,7 +114,7 @@ const signup = new Date(`${nextMonth(prevMonth, -1)}-01T06:00:00Z`);
 const billed = await prisma.business.update({ where: { id: b.id }, data: { createdAt: signup, billingAddress: '14 Market Road, Jayanagar, Bengaluru 560041' } });
 await syncInvoices(billed);
 
-console.log('Demo shop ready. Owner: 9000000001 / demo-pass-123. Staff: 9000000002 to 9000000009, same password.');
+console.log('Demo shop ready. Owner: 9000000001 / demo-pass-123. Staff: 9000000002 to 9000000011, same password.');
 await prisma.$disconnect();
 
 /** A plain drawn "receipt" (white paper, grey text lines, a darker total line) as a small PNG, so the demo has a bill photo. */

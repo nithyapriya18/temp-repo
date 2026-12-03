@@ -5,7 +5,7 @@ import { activeAdvancesByUser } from './advances.js';
 import { claimsForMonth } from './claims.js';
 import { holidayMap } from './holidays.js';
 import { defaultType, ensureLeaveTypes, leaveUsed } from './leaves.js';
-import { addMinutes, advanceDeductions, allowanceList, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, isDayOff, leaveLeft, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
+import { addMinutes, advanceDeductions, allowanceList, asPayType, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, isDayOff, leaveLeft, paidMinutes, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
 
 export async function business(id: string) {
   return prisma.business.findUniqueOrThrow({ where: { id } });
@@ -55,7 +55,7 @@ export async function monthDays(b: Business, users: User[], month: string) {
   const dates = datesOfMonth(month);
   const ids = users.map((u) => u.id);
   const [punches, marks, holidays, shifts] = await Promise.all([
-    prisma.punch.findMany({ where: { userId: { in: ids }, kind: { in: ['In', 'Out'] }, date: { gte: dates[0], lte: dates.at(-1)! } } }),
+    prisma.punch.findMany({ where: { userId: { in: ids }, date: { gte: dates[0], lte: dates.at(-1)! } } }),
     prisma.dayMark.findMany({ where: { userId: { in: ids }, date: { gte: dates[0], lte: dates.at(-1)! } } }),
     holidayMap(b.id, dates[0], dates.at(-1)!),
     listShifts(b.id),
@@ -67,8 +67,9 @@ export async function monthDays(b: Business, users: User[], month: string) {
     const shift = shiftOf(b, u.shiftId, shifts);
     out.set(u.id, dates.map((date) => {
       const mark = marks.find((m) => m.userId === u.id && m.date === date);
-      const timeIn = punches.find((p) => p.userId === u.id && p.date === date && p.kind === 'In')?.time;
-      const timeOut = punches.find((p) => p.userId === u.id && p.date === date && p.kind === 'Out')?.time;
+      const at = (kind: string) => punches.find((p) => p.userId === u.id && p.date === date && p.kind === kind)?.time;
+      const timeIn = at('In');
+      const timeOut = at('Out');
       const holiday = holidays.has(date);
       const dayOff = isDayOff(date, b.weeklyOff, holiday);
       const beforeJoining = Boolean(u.joiningDate && date < u.joiningDate);
@@ -81,6 +82,11 @@ export async function monthDays(b: Business, users: User[], month: string) {
       if (dayOff) day.dayOff = true;
       const ot = beforeJoining ? 0 : dayOvertimeMinutes({ timeIn, timeOut, shiftMinutes: shift.minutes, dayOff, mark: mark?.status });
       if (ot) day.overtimeMinutes = ot;
+      // Hourly pay comes from the punches: In to Out, less lunch.
+      if (asPayType(u.payType) === 'Hourly' && !beforeJoining) {
+        const worked = paidMinutes({ timeIn, lunchOut: at('LunchOut'), lunchIn: at('LunchIn'), timeOut });
+        if (worked) day.workedMinutes = worked;
+      }
       return day;
     }));
   }
@@ -91,7 +97,7 @@ export async function monthDays(b: Business, users: User[], month: string) {
  * One day of a person's month. `holiday` is the holiday's name, when the business had one that day; `half` marks
  * half-day leave; `dayOff` is the weekly off or a holiday; `overtimeMinutes` is that day's overtime, if any.
  */
-export type MonthDay = { date: string; status: DayStatus; leaveTypeId?: string; half?: boolean; holiday?: string; dayOff?: boolean; overtimeMinutes?: number };
+export type MonthDay = { date: string; status: DayStatus; leaveTypeId?: string; half?: boolean; holiday?: string; dayOff?: boolean; overtimeMinutes?: number; workedMinutes?: number };
 
 /** Paid leave left per type at the start of a month: each type's yearly allowance minus leave marked earlier that year. */
 async function leaveLeftAt(b: Business, userId: string, month: string) {
@@ -108,7 +114,7 @@ export async function payFor(b: Business, u: User, month: string, days: MonthDay
   const shiftMinutes = (shift ?? await shiftFor(b, u)).minutes;
   // A plain owner Leave mark counts against the default type, sharing its pool.
   const typed = days.map((d) => (d.status === 'Leave' && !d.leaveTypeId && left.defaultId ? { ...d, leaveTypeId: left.defaultId } : d));
-  return computePay({ monthlyMinor: u.monthlySalaryMinor ?? 0, month, days: typed, paidLeaveLeft: left.defaultLeft, leaveLeftByType: left.byType, joiningDate: u.joiningDate,
+  return computePay({ monthlyMinor: u.monthlySalaryMinor ?? 0, payType: asPayType(u.payType), month, days: typed, paidLeaveLeft: left.defaultLeft, leaveLeftByType: left.byType, joiningDate: u.joiningDate,
     overtimeRate: b.overtimeRate, shiftMinutes, pf: b.pfEnabled && !u.noPf, esi: b.esiEnabled && !u.noEsi, allowances: allowanceList(u.allowances) }, todayIst());
 }
 
@@ -124,7 +130,8 @@ export async function salaries(b: Business, month: string) {
     const slip = slips.find((s) => s.userId === u.id && s.status === 'Released');
     const common = { userId: u.id, name: u.name, mobile: u.mobile, monthlyMinor: u.monthlySalaryMinor!, released: Boolean(slip), payslipId: slip?.id ?? null };
     if (slip) {
-      rows.push({ ...common, grossMinor: slip.grossMinor, workingDays: slip.workingDays, paidDays: slip.paidDays, unpaidDays: slip.unpaidDays,
+      // A saved payslip keeps the pay type and rate it was worked out with.
+      rows.push({ ...common, payType: asPayType(slip.payType), payRateMinor: slip.payRateMinor ?? u.monthlySalaryMinor!, workedMinutes: slip.workedMinutes, grossMinor: slip.grossMinor, workingDays: slip.workingDays, paidDays: slip.paidDays, unpaidDays: slip.unpaidDays,
         unpaidDeductionMinor: slip.unpaidDeductionMinor, overtimeMinutes: slip.overtimeMinutes, overtimeMinor: slip.overtimeMinor,
         allowanceMinor: slip.allowanceMinor, allowanceLines: allowanceList(slip.allowanceLines), professionalTaxMinor: slip.professionalTaxMinor,
         pfMinor: slip.pfMinor, esiMinor: slip.esiMinor, pfEmployerMinor: slip.pfEmployerMinor, esiEmployerMinor: slip.esiEmployerMinor, advanceDeductionMinor: slip.advanceDeductionMinor,
@@ -137,7 +144,7 @@ export async function salaries(b: Business, month: string) {
     const adv = advanceDeductions(advances.get(u.id) ?? [], month, pay.netMinor);
     const claimLines = claims.get(u.id) ?? [];
     const reimbursementMinor = claimLines.reduce((s, c) => s + c.amountMinor, 0);
-    rows.push({ ...common, grossMinor: pay.grossMinor, workingDays: pay.workingDays, paidDays: pay.paidDays, unpaidDays: pay.unpaidDays,
+    rows.push({ ...common, payType: pay.payType, payRateMinor: u.monthlySalaryMinor!, workedMinutes: pay.workedMinutes, grossMinor: pay.grossMinor, workingDays: pay.workingDays, paidDays: pay.paidDays, unpaidDays: pay.unpaidDays,
       unpaidDeductionMinor: pay.unpaidDeductionMinor, overtimeMinutes: pay.overtimeMinutes, overtimeMinor: pay.overtimeMinor,
       allowanceMinor: pay.allowanceMinor, allowanceLines: pay.allowanceLines, professionalTaxMinor: pay.professionalTaxMinor,
       pfMinor: pay.pfMinor, esiMinor: pay.esiMinor, pfEmployerMinor: pay.pfEmployerMinor, esiEmployerMinor: pay.esiEmployerMinor, advanceDeductionMinor: adv.totalMinor,

@@ -279,10 +279,20 @@ describe('leaves, end to end', () => {
     expect(sunita.allowanceLines.map((a) => a.name)).toEqual(['Food']);
     expect(sunita.allowanceMinor).toBeLessThanOrEqual(80_000);
     expect(prevRows.filter((r) => r.allowanceMinor > 0).map((r) => r.name).sort()).toEqual(['Kiran Desai', 'Sunita Rao']);
-    // Billing: one Roll Call invoice for last month (all 8 staff tracked, ₹49 each), waiting to be marked as paid.
+    // Pay types: Lakshmi by the day (₹650 × paid days, exactly), Rohan by the hour (his punches, lunch left out).
+    const lakshmi = prevRows.find((r) => r.name === 'Lakshmi Devi')!;
+    expect(lakshmi).toMatchObject({ payType: 'Daily', payRateMinor: 65_000 });
+    expect(lakshmi.grossMinor - lakshmi.unpaidDeductionMinor).toBe(65_000 * lakshmi.paidDays);
+    const rohan = prevRows.find((r) => r.name === 'Rohan Shetty')!;
+    expect(rohan).toMatchObject({ payType: 'Hourly', payRateMinor: 11_000, unpaidDays: 0, unpaidDeductionMinor: 0 });
+    // About 8½ hours a day for 20-odd days; never the full In-to-Out (lunch is taken off).
+    expect(rohan.workedMinutes).toBeGreaterThan(15 * 8 * 60);
+    expect(rohan.grossMinor + rohan.overtimeMinor).toBeGreaterThan(0);
+    expect(rohan.grossMinor).toBe(Math.round((11_000 * (rohan.workedMinutes - rohan.overtimeMinutes)) / 60));
+    // Billing: one Roll Call invoice for last month (all 10 staff tracked, ₹49 each), waiting to be marked as paid.
     const invoices = await prisma.invoice.findMany({ where: { businessId: b.id } });
     expect(invoices).toHaveLength(1);
-    expect(invoices[0]).toMatchObject({ month: prevMonth, staffCount: 8, totalMinor: 39_200, status: 'Due', buyerName: 'Demo Textiles (demo)' });
+    expect(invoices[0]).toMatchObject({ month: prevMonth, staffCount: 10, totalMinor: 49_000, status: 'Due', buyerName: 'Demo Textiles (demo)' });
     // Holidays: one last month (nobody punched, so the grid shows it as a holiday for everyone), one coming up.
     const holidays = await prisma.holiday.findMany({ where: { businessId: b.id }, orderBy: { date: 'asc' } });
     expect(holidays).toHaveLength(2);

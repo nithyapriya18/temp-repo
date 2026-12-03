@@ -85,7 +85,10 @@ model User {
   mustChangePassword Boolean   @default(false)
   sessionVersion     Int       @default(1)
   designation        String?
+  /// The pay amount: the monthly salary, or the rate a day or an hour, as payType says (null = not paid through Roll Call).
   monthlySalaryMinor Int?
+  /// Monthly | Daily | Hourly
+  payType            String    @default("Monthly")
   joiningDate        String?
   active             Boolean   @default(true)
   /// The shift this person works; null = the business's main shift. Deleting a shift moves its people back to the main one.
@@ -182,6 +185,10 @@ model Payslip {
   /// Allowances earned that month (total, and each one by name as it was when the payslip was saved).
   allowanceMinor       Int       @default(0)
   allowanceLines       Json      @default("[]")
+  /// How the person was paid that month and at what amount (monthly salary, or rate a day or an hour), and the hours paid (hourly only).
+  payType              String    @default("Monthly")
+  payRateMinor         Int?
+  workedMinutes        Int       @default(0)
   netMinor            Int
   status               String    @default("Draft") // Draft | Released
   releasedAt           DateTime?
