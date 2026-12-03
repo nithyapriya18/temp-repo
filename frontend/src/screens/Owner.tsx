@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Me } from '../App';
 import { api, dayName, hours, LABEL, monthName, OT_RATES, readLocation, rupees, short } from '../api';
-import { lastDayHint, lastSalary, leavingCard, leftDay, leftRowNote, todayInIndia } from '../leaving';
+import { keptAfterLeaving, lastDayHint, lastSalary, leavingCard, leftDay, leftRowNote, todayInIndia } from '../leaving';
 import { noOutLine, noOutPayNote, stillInNote, stillInText, weekdayName } from '../stillin';
 import { copy, Icon, Sheet, ThemeSwitch } from '../ui';
 import { OwnerAdvances } from './Advances';
@@ -176,7 +176,7 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
 
 export function OwnerMonth({ go, manager = false, start = null }: { go: (h: string) => void; manager?: boolean; start?: string | null }) {
   const [month, setMonth] = useState<string | null>(start);
-  const { data, error, load } = useLoad<{ month: string; people: { id: string; name: string; days: { date: string; status: Status; half?: boolean; holiday?: string; overtimeMinutes?: number; noOut?: boolean }[] }[]; noOut?: NoOut[] }>(`/owner/month${month ? `?month=${month}` : ''}`);
+  const { data, error, load } = useLoad<{ month: string; people: { id: string; name: string; leftOn?: string | null; days: { date: string; status: Status; half?: boolean; holiday?: string; overtimeMinutes?: number; noOut?: boolean }[] }[]; noOut?: NoOut[] }>(`/owner/month${month ? `?month=${month}` : ''}`);
   // A day with no Out opens the usual mark/fix sheet on that date.
   const [fixing, setFixing] = useState<NoOut | null>(null);
   if (error) return <div className="error">{error}</div>;
@@ -217,7 +217,7 @@ export function OwnerMonth({ go, manager = false, start = null }: { go: (h: stri
         <tbody>
           {data.people.map((p) => (
             <tr key={p.id}>
-              <td className="n">{p.name.split(' ')[0]}</td>
+              <td className="n" title={p.leftOn ? `${p.name} left on ${leftDay(p.leftOn)}` : undefined}>{p.name.split(' ')[0]}{p.leftOn ? <span className="meta" style={{ display: 'block', fontSize: 11, fontWeight: 400 }}>left {leftDay(p.leftOn).slice(0, -5)}</span> : null}</td>
               {p.days.map((d) => <td key={d.date} className={`d s-${d.status === 'NotYet' ? 'Off' : d.status}${d.half ? ' half' : ''}${d.noOut ? ' noout' : ''}`} title={`${p.name}, ${d.date}: ${d.half ? 'Half-day leave' : LABEL[d.status]}${d.holiday ? ` (${d.holiday})` : ''}${d.overtimeMinutes ? `, overtime ${hours(d.overtimeMinutes)}` : ''}${d.noOut ? ', no Out' : ''}`}>{d.overtimeMinutes ? <span className="ot-dot" aria-hidden="true" /> : null}</td>)}
               {/* Days worked: a half day, or the worked half of half-day leave, counts as half. */}
               <td className="num" style={{ paddingLeft: 6 }}>{p.days.reduce((s, d) => s + (d.status === 'Present' || d.status === 'Late' ? 1 : d.status === 'HalfDay' || d.half ? 0.5 : 0), 0)}</td>
@@ -314,11 +314,6 @@ type PayType = 'Monthly' | 'Daily' | 'Hourly';
 /** "₹700 a day"; a monthly salary is just the amount. */
 const payLabel = (minor: number, t: PayType | undefined) => `${rupees(minor)}${t === 'Daily' ? ' a day' : t === 'Hourly' ? ' an hour' : ''}`;
 /** What Roll Call still keeps about someone who has left: "3 papers, bank details and contact" (empty when nothing). */
-function keptAfterLeaving(p: { documents?: number; bankAccount?: string | null; bankIfsc?: string | null; emergencyName?: string | null; emergencyMobile?: string | null; address?: string | null }): string {
-  const parts = [p.documents ? `${p.documents} paper${p.documents === 1 ? '' : 's'}` : '', p.bankAccount || p.bankIfsc ? 'bank details' : '',
-    p.emergencyName || p.emergencyMobile || p.address ? 'contact and address' : ''].filter(Boolean);
-  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] ?? '';
-}
 const leftDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 
 interface StaffRow { id: string; name: string; mobile: string; designation: string | null; monthlySalaryMinor: number | null; payType?: PayType; joiningDate: string | null; active: boolean; leftOn?: string | null; mustChangePassword: boolean; shiftId: string | null; shiftName: string | null;

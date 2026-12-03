@@ -208,6 +208,13 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   can't be after today, before they joined, or inside a month whose payslip is already saved. A leaver's sheet has
   "Change last day" (same checks) to correct it. Both are in the log ("marked as left, last day 12 Nov 2026",
   "last day 12 Nov 2026 → 20 Nov 2026"). 391 tests.
+- 4 Dec (night build, round 40): fixed a pay bug. Someone who joined mid-month was paid the whole month, because
+  the days before joining dropped out of the month's working days too (demo: Suresh, joined on the 10th, got the
+  full ₹13,000). Now it's their days over the whole month's working days. Payslips already saved keep what they paid.
+  Leavers now show on the Month grid ("left 20 Nov"), on the day board for their past days, and in Reports for
+  the months they worked. Their days after leaving read as Off, not Absent, so their last month can be checked and
+  fixed before the last payslip is saved. The demo has a leaver: Anita Joseph (9000000014) left on the 20th of last
+  month, her last salary isn't saved, and her ID copy, bank details and contact are still kept. 394 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

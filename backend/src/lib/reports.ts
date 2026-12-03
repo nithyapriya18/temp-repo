@@ -158,9 +158,10 @@ export async function reportMonths(b: Business, count: number): Promise<ReportMo
   for (const month of months) {
     const last = datesOfMonth(month).at(-1)!;
     const rows = await registerRows(b, month);
-    // Attendance for staff employed now and joined by the month's end. Someone switched off since keeps only their
-    // saved payslip's cost: their grid after leaving would read as absences.
-    const users = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff', active: true, OR: [{ joiningDate: null }, { joiningDate: { lte: last } }] }, orderBy: { name: 'asc' } });
+    // Attendance for staff joined by the month's end who are still here or left on or after its 1st (their days after
+    // the last one read as Off, not absent). Someone switched off with no leaving day keeps only their saved payslip's cost.
+    const users = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff',
+      AND: [{ OR: [{ joiningDate: null }, { joiningDate: { lte: last } }] }, { OR: [{ active: true }, { leftOn: { gte: `${month}-01` } }] }] }, orderBy: { name: 'asc' } });
     const days = await monthDays(b, users, month);
     out.push(summariseMonth(month, month < thisMonth, users.map((u) => ({ userId: u.id, name: u.name, days: days.get(u.id) ?? [] })), rows));
   }

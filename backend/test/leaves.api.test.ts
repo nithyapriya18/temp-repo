@@ -319,18 +319,19 @@ describe('leaves, end to end', () => {
     expect(rohan.workedMinutes).toBeGreaterThan(15 * 8 * 60);
     expect(rohan.grossMinor + rohan.overtimeMinor).toBeGreaterThan(0);
     expect(rohan.grossMinor).toBe(Math.round((11_000 * (rohan.workedMinutes - rohan.overtimeMinutes)) / 60));
-    // Billing: one Roll Call invoice for last month (all 12 staff tracked, ₹49 each), waiting to be marked as paid.
+    // Billing: one Roll Call invoice for last month (13 staff tracked: the 12 here and Anita up to her last day, ₹49
+    // each), waiting to be marked as paid.
     const invoices = await prisma.invoice.findMany({ where: { businessId: b.id } });
     expect(invoices).toHaveLength(1);
-    expect(invoices[0]).toMatchObject({ month: prevMonth, staffCount: 12, totalMinor: 58_800, status: 'Due', buyerName: 'Demo Textiles (demo)' });
+    expect(invoices[0]).toMatchObject({ month: prevMonth, staffCount: 13, totalMinor: 63_700, status: 'Due', buyerName: 'Demo Textiles (demo)' });
     // Holidays: one last month (nobody punched, so the grid shows it as a holiday for everyone), one coming up.
     const holidays = await prisma.holiday.findMany({ where: { businessId: b.id }, orderBy: { date: 'asc' } });
     expect(holidays).toHaveLength(2);
     expect(holidays[0].date.slice(0, 7)).toBe(prevMonth);
     expect(holidays[1].date > rules.todayIst()).toBe(true);
-    // (Everyone who had joined by then: Suresh joined on the 10th, after it.)
+    // (Everyone who had joined by then: Suresh joined on the 10th, after it. Anita, who left on the 20th, was still here.)
     const staff = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff', joiningDate: { lte: holidays[0].date } } });
-    expect(staff).toHaveLength(11);
+    expect(staff).toHaveLength(12);
     const grid = await (await import('../src/lib/service.js')).monthDays(b, staff, prevMonth);
     expect([...grid.values()].every((days) => days.find((d) => d.date === holidays[0].date)!.status === 'Holiday')).toBe(true);
     // Punch corrections: Ravi's Out on one day last month was added by the owner, with a reason, and it is in the log.

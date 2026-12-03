@@ -64,6 +64,23 @@ describe('computePay', () => {
     const hourly = computePay({ monthlyMinor: 10_000, payType: 'Hourly', month: '2026-11', days: days.map((d) => ({ ...d, workedMinutes: d.status === 'Off' ? 0 : 480 })), paidLeaveLeft: 0, leftOn: '2026-11-14' });
     expect(hourly.workedMinutes).toBe(12 * 480);
   });
+  it('days off the books arrive from the month grid as Off: they still count in the month, so joining on the 16th pays 13 of 25 days', () => {
+    // What monthDays hands over: before joining (and after leaving) reads Off and is flagged notEmployed. Before the
+    // fix those Off days fell out of the month's working days too, so a mid-month joiner was paid the whole month.
+    const sunday = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay() === 0;
+    const days = datesOfMonth('2026-11').map((date) => (date < '2026-11-16'
+      ? { date, status: 'Off' as DayStatus, notEmployed: true, dayOff: sunday(date) || undefined }
+      : { date, status: (sunday(date) ? 'Off' : 'Present') as DayStatus, dayOff: sunday(date) || undefined }));
+    const pay = computePay({ monthlyMinor: 2_500_000, month: '2026-11', days, paidLeaveLeft: 12, joiningDate: '2026-11-16', allowances: [{ name: 'Food', amountMinor: 250_000 }] });
+    expect(pay).toMatchObject({ workingDays: 13, paidDays: 13, unpaidDays: 0, grossMinor: 1_300_000, allowanceMinor: 130_000 });
+    // A day rate: the 13 days at the rate, not the rate times 13 over 13.
+    expect(computePay({ monthlyMinor: 100_000, payType: 'Daily', month: '2026-11', days, paidLeaveLeft: 0, joiningDate: '2026-11-16' }).grossMinor).toBe(1_300_000);
+    // Leaving on Sat 14 Nov, with the days after flagged the same way: 12 of 25.
+    const leaver = datesOfMonth('2026-11').map((date) => (date > '2026-11-14'
+      ? { date, status: 'Off' as DayStatus, notEmployed: true, dayOff: sunday(date) || undefined }
+      : { date, status: (sunday(date) ? 'Off' : 'Present') as DayStatus, dayOff: sunday(date) || undefined }));
+    expect(computePay({ monthlyMinor: 2_500_000, month: '2026-11', days: leaver, paidLeaveLeft: 12, leftOn: '2026-11-14' })).toMatchObject({ workingDays: 12, unpaidDays: 0, grossMinor: 1_200_000 });
+  });
   it('joining and leaving in the same month pays only the days between', () => {
     const pay = computePay({ monthlyMinor: 2_500_000, month: '2026-11', days: month(() => 'Present'), paidLeaveLeft: 12, joiningDate: '2026-11-09', leftOn: '2026-11-21' });
     expect(pay.workingDays).toBe(12); // 9 to 21 Nov, less Sunday 15

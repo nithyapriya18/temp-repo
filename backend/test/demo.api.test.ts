@@ -1,4 +1,4 @@
-// The demo shop, end to end through the API: 12 staff, two months of history, the month before last saved (so
+// The demo shop, end to end through the API: 12 staff plus one who left last month, two months of history, the month before last saved (so
 // staff have a payslip to open) and last month left open. Runs on a throwaway Postgres (never the dev database).
 import { execSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -70,15 +70,89 @@ describe('demo shop', () => {
     return { thisMonth, prevMonth, prev2Month: rules.nextMonth(prevMonth, -1) };
   };
 
-  it('has 12 staff with logins 9000000002 to 9000000013, and the owner sees all of them', async () => {
-    const owner = await login('9000000001');
+  it('has 12 staff with logins 9000000002 to 9000000013 plus Anita (9000000014), who has left', async () => {
     const staff = await prisma.user.findMany({ where: { role: 'Staff', business: { name: 'Demo Textiles (demo)' } }, orderBy: { mobile: 'asc' } });
-    expect(staff).toHaveLength(12);
-    expect(staff.map((s) => s.mobile)).toEqual(Array.from({ length: 12 }, (_, i) => `90000000${String(i + 2).padStart(2, '0')}`));
-    const { prevMonth } = months();
+    expect(staff).toHaveLength(13);
+    expect(staff.map((s) => s.mobile)).toEqual(Array.from({ length: 13 }, (_, i) => `90000000${String(i + 2).padStart(2, '0')}`));
+    expect(staff.filter((s) => !s.active).map((s) => s.name)).toEqual(['Anita Joseph']);
+    // A leaver can't sign in.
+    expect((await call({ cookie: '' }, '/auth/login', { mobile: '9000000014', password: 'demo-pass-123' })).status).not.toBe(200);
+  });
+
+  it('Anita left on the 20th of last month: her last salary waits on Salaries, and her papers and details are still kept', async () => {
+    const owner = await login('9000000001');
+    const { thisMonth, prevMonth, prev2Month } = months();
+    const lastDay = `${prevMonth}-20`;
+    const anita = await prisma.user.findFirstOrThrow({ where: { name: 'Anita Joseph' } });
+    expect(anita).toMatchObject({ active: false, leftOn: lastDay });
+    // Signed out, like Mark as left does.
+    expect(anita.sessionVersion).toBe((await prisma.user.findFirstOrThrow({ where: { name: 'Deepa Hegde' } })).sessionVersion + 1);
+    // No punches after her last day.
+    const punches = await prisma.punch.findMany({ where: { userId: anita.id } });
+    expect(punches.length).toBeGreaterThan(20);
+    expect(punches.every((p) => p.date <= lastDay)).toBe(true);
+    // Logged the way the owner's Mark as left logs it.
+    const ev = await prisma.auditEvent.findFirstOrThrow({ where: { action: 'staff.edit', detail: { startsWith: 'Anita Joseph' } } });
+    expect(ev.detail).toBe(`Anita Joseph (marked as left, last day ${rules.dayWords(lastDay)})`);
+    // Last month's Salaries: paid only up to the 20th, with nothing counted as absent after it, and not yet saved.
+    const sal = (await call(owner, `/owner/salaries?month=${prevMonth}`)).data;
+    const row = sal.rows.find((r: any) => r.userId === anita.id);
+    const deepa = sal.rows.find((r: any) => r.name === 'Deepa Hegde');
+    expect(row).toMatchObject({ leftOn: lastDay, released: false });
+    expect(row.paidDays + row.unpaidDays).toBeLessThan(deepa.paidDays + deepa.unpaidDays);
+    expect(row.netMinor).toBeGreaterThan(0);
+    expect(row.netMinor).toBeLessThan(1_300_000);
+    // Not on this month's; the month before last paid her in full and is saved.
+    expect((await call(owner, `/owner/salaries?month=${thisMonth}`)).data.rows.some((r: any) => r.userId === anita.id)).toBe(false);
+    const saved = (await call(owner, `/owner/salaries?month=${prev2Month}`)).data.rows.find((r: any) => r.userId === anita.id);
+    expect(saved).toMatchObject({ released: true });
+    // The Staff list: left, last salary not saved, one paper, bank details and contact still kept.
+    const { keptAfterLeaving, leftRowNote, leavingCard } = await import('../../frontend/src/leaving');
+    const p = (await call(owner, '/owner/staff')).data.people.find((x: any) => x.id === anita.id);
+    expect(p).toMatchObject({ active: false, leftOn: lastDay, lastSavedMonth: prev2Month, documents: 1 });
+    expect(p.bankAccount).toBeTruthy();
+    expect(leftRowNote(keptAfterLeaving(p), p.leftOn, p.lastSavedMonth)).toBe('Last salary not saved yet · Still keeping 1 paper, bank details and contact and address');
+    expect(leavingCard('Anita', p.leftOn, p.lastSavedMonth, keptAfterLeaving(p)).removeLabel).toBe('Remove anyway');
+    // Saving her last payslip (last month is in the past, so the normal save) clears the reminder.
+    expect((await call(owner, '/owner/salaries/release', { month: prevMonth, userIds: [anita.id] })).data.released).toBe(1);
+    const after = (await call(owner, '/owner/staff')).data.people.find((x: any) => x.id === anita.id);
+    expect(after.lastSavedMonth).toBe(prevMonth);
+    expect(leftRowNote(keptAfterLeaving(after), after.leftOn, after.lastSavedMonth)).toBe('Still keeping 1 paper, bank details and contact and address');
+    // Put back as it was, so the tests below see last month open.
+    await prisma.payslip.deleteMany({ where: { userId: anita.id, month: prevMonth } });
+  });
+
+  it('the Month grid and the day board show Anita for the days she was here, so her last month can be checked and fixed', async () => {
+    const owner = await login('9000000001');
+    const { thisMonth, prevMonth } = months();
+    const lastDay = `${prevMonth}-20`;
     const grid = await call(owner, `/owner/month?month=${prevMonth}`);
     expect(grid.status).toBe(200);
-    expect(grid.data.people).toHaveLength(12);
+    expect(grid.data.people).toHaveLength(13);
+    const anita = grid.data.people.find((p: any) => p.name === 'Anita Joseph');
+    expect(anita.leftOn).toBe(lastDay);
+    expect(grid.data.people.filter((p: any) => p.leftOn).map((p: any) => p.name)).toEqual(['Anita Joseph']);
+    // After her last day: Off, never Absent. Up to it: real days (some worked).
+    const after = anita.days.filter((d: any) => d.date > lastDay);
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.every((d: any) => d.status === 'Off' && d.notEmployed)).toBe(true);
+    expect(anita.days.filter((d: any) => d.date <= lastDay && (d.status === 'Present' || d.status === 'Late')).length).toBeGreaterThan(10);
+    // Gone from this month's grid.
+    const now = await call(owner, `/owner/month?month=${thisMonth}`);
+    expect(now.data.people.some((p: any) => p.name === 'Anita Joseph')).toBe(false);
+    expect(now.data.people).toHaveLength(12);
+    // The day board (where a day is fixed) has her on her last day, not the day after, and not today.
+    const board = async (date: string) => (await call(owner, `/owner/today?date=${date}`)).data;
+    const names = (d: any) => d.people.map((p: any) => p.name);
+    expect(names(await board(lastDay))).toContain('Anita Joseph');
+    expect(names(await board(rules.addDays(lastDay, 1)))).not.toContain('Anita Joseph');
+    expect(names(await board(rules.todayIst()))).not.toContain('Anita Joseph');
+    // And the owner can fix one of her days before her last payslip is saved.
+    const day = anita.days.find((d: any) => d.date <= lastDay && d.status === 'Present');
+    expect((await call(owner, '/owner/marks', { userId: anita.id, date: day.date, status: 'HalfDay', note: 'Left early (demo test)' })).status).toBe(200);
+    const row = (await call(owner, `/owner/salaries?month=${prevMonth}`)).data.rows.find((r: any) => r.userId === anita.id);
+    expect(row.unpaidDays).toBeGreaterThanOrEqual(0.5);
+    expect((await call(owner, '/owner/marks', { userId: anita.id, date: day.date, status: 'Clear' })).status).toBe(200);
   });
 
   it('Suresh is the night watchman: Night 22:00–06:00, his nights on one date, and yesterday left open', async () => {
@@ -111,15 +185,16 @@ describe('demo shop', () => {
     const { prev2Month } = months();
     const r = await call(owner, `/owner/salaries?month=${prev2Month}`);
     expect(r.status).toBe(200);
-    // Suresh joined last month, so 11 people were paid the month before.
-    expect(r.data.rows).toHaveLength(11);
+    // Suresh joined last month, so 12 people were paid the month before (Anita too: she left last month).
+    expect(r.data.rows).toHaveLength(12);
     expect(r.data.rows.map((x: any) => x.name)).not.toContain('Suresh Babu');
+    expect(r.data.rows.map((x: any) => x.name)).toContain('Anita Joseph');
     expect(r.data.rows.every((x: any) => x.released && x.payslipId)).toBe(true);
     const slips = await prisma.payslip.findMany({ where: { month: prev2Month, status: 'Released' } });
-    expect(slips).toHaveLength(11);
+    expect(slips).toHaveLength(12);
     expect(r.data.totalMinor).toBe(slips.reduce((s, x) => s + x.netMinor, 0));
     expect(slips.every((s) => s.netMinor > 0 && s.paidDays > 0)).toBe(true);
-    expect(await prisma.auditEvent.count({ where: { action: 'payslip.release', detail: { contains: prev2Month } } })).toBe(11);
+    expect(await prisma.auditEvent.count({ where: { action: 'payslip.release', detail: { contains: prev2Month } } })).toBe(12);
     // Saved means locked: a mark on that month is refused.
     const arjun = r.data.rows.find((x: any) => x.name === 'Arjun Gowda');
     const lockedDay = rules.datesOfMonth(prev2Month).find((d) => rules.weekday(d) !== 0)!;
@@ -131,12 +206,18 @@ describe('demo shop', () => {
     const owner = await login('9000000001');
     const { prevMonth } = months();
     const r = await call(owner, `/owner/salaries?month=${prevMonth}`);
-    expect(r.data.rows).toHaveLength(12);
+    // The 12 still here plus Anita's last salary.
+    expect(r.data.rows).toHaveLength(13);
     expect(r.data.rows.some((x: any) => x.released)).toBe(false);
     const suresh = r.data.rows.find((x: any) => x.name === 'Suresh Babu');
     const deepa = r.data.rows.find((x: any) => x.name === 'Deepa Hegde');
     // Days 1–9 hold at least 7 working days he wasn't employed for.
     expect(suresh.paidDays + suresh.unpaidDays).toBeLessThanOrEqual(deepa.paidDays + deepa.unpaidDays - 6);
+    // Paid the share of the month from the 10th, not the whole ₹13,000 (the bug before round 40): his days on the
+    // books over the month's working days, which is what Deepa (here all month) has.
+    const monthDays = deepa.paidDays + deepa.unpaidDays;
+    expect(suresh.grossMinor).toBe(Math.round((1_300_000 * (suresh.paidDays + suresh.unpaidDays)) / monthDays));
+    expect(suresh.grossMinor).toBeLessThan(1_300_000);
     expect(suresh.netMinor).toBeLessThan(1_300_000);
     expect(suresh.netMinor).toBeGreaterThan(0);
   });

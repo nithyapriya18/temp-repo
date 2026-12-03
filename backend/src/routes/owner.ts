@@ -403,9 +403,11 @@ owner.post('/staff/:id/reset-password', async (req, res) => {
 owner.get('/month', async (req, res) => {
   const month = isoMonth.safeParse(req.query.month).data ?? todayIst().slice(0, 7);
   const b = await business(req.user!.businessId);
-  const users = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff', active: true }, orderBy: { name: 'asc' } });
+  // Everyone here, plus anyone who left during or after this month: their days up to the last one can still be seen
+  // and fixed before their last payslip is saved (the days after it read as Off).
+  const users = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff', OR: [{ active: true }, { leftOn: { gte: `${month}-01` } }] }, orderBy: { name: 'asc' } });
   const days = await monthDays(b, users, month);
-  res.json({ month, people: users.map((u) => ({ id: u.id, name: u.name, days: days.get(u.id) })), noOut: await noOutRows(b, days) });
+  res.json({ month, people: users.map((u) => ({ id: u.id, name: u.name, leftOn: u.active ? null : u.leftOn, days: days.get(u.id) })), noOut: await noOutRows(b, days) });
 });
 
 owner.get('/salaries', async (req, res) => {

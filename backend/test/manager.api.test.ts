@@ -102,7 +102,7 @@ describe('manager role (demo shop)', () => {
     }
     const staff = await call(priya, '/owner/staff');
     expect(staff.status).toBe(200);
-    expect(staff.data.people).toHaveLength(12);
+    expect(staff.data.people).toHaveLength(13);
     for (const p of staff.data.people) {
       for (const k of ['monthlySalaryMinor', 'payType', 'allowances', 'noPf', 'noEsi', 'mustChangePassword']) expect(p, k).not.toHaveProperty(k);
     }

@@ -262,7 +262,9 @@ export interface PayInput {
    * Status of every day of the month, in order. Leave days may say which leave type they count against, and
    * `half` on a Leave day means half-day leave: half the day is leave, the other half was worked.
    */
-  days: { date: string; status: DayStatus; leaveTypeId?: string | null; half?: boolean; dayOff?: boolean; overtimeMinutes?: number; workedMinutes?: number }[];
+  days: { date: string; status: DayStatus; leaveTypeId?: string | null; half?: boolean; dayOff?: boolean; overtimeMinutes?: number; workedMinutes?: number;
+    /** Before joining or after leaving: shown as Off, but still one of the month's working days unless it is a day off. */
+    notEmployed?: boolean }[];
   /** Paid leave days still left in the year before this month, for leave days with no (known) type. */
   paidLeaveLeft: number;
   /** Paid days still left per leave type before this month. An unpaid type has 0, so every day of it is unpaid. */
@@ -306,7 +308,10 @@ export function allowanceShares(list: Allowance[], paidDays: number, workingDays
  * as paid when the person was present, late, on paid leave, or it is still to come (for "earned so far", use upTo).
  * Absent days and leave beyond the yearly allowance are unpaid. Overtime is paid on top at the business's rate.
  */
-const workingDaysOf = (input: PayInput) => input.days.filter((d) => d.status !== 'Off' && d.status !== 'Holiday' && !(d.dayOff && (d.status === 'Present' || d.status === 'Late')));
+// A day someone wasn't on the books still counts in the month's working days (unless it was a day off), so joining on
+// the 10th pays the share of the month from the 10th, not the whole month.
+const workingDaysOf = (input: PayInput) => input.days.filter((d) => (d.notEmployed ? !d.dayOff
+  : d.status !== 'Off' && d.status !== 'Holiday' && !(d.dayOff && (d.status === 'Present' || d.status === 'Late'))));
 /** On the books that day: on or after joining, and on or before the day they were marked as left. */
 const employedOn = (input: PayInput) => (d: { date: string }) => (!input.joiningDate || d.date >= input.joiningDate) && (!input.leftOn || d.date <= input.leftOn);
 

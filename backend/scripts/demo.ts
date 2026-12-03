@@ -6,7 +6,7 @@ import { syncInvoices } from '../src/lib/billing.js';
 import { prisma } from '../src/lib/db.js';
 import { ensureLeaveTypes, writeLeaveMarks } from '../src/lib/leaves.js';
 import { releasePayslips } from '../src/lib/service.js';
-import { addDays, addMinutes, datesOfMonth, leaveWorkingDays, nextMonth, todayIst, weekday } from '../src/lib/rules.js';
+import { addDays, addMinutes, datesOfMonth, dayWords, leaveWorkingDays, nextMonth, todayIst, weekday } from '../src/lib/rules.js';
 
 if (!/127\.0\.0\.1|localhost/.test(process.env.DATABASE_URL ?? '')) throw new Error('Demo data is for the local database only.');
 await prisma.business.deleteMany({ where: { name: 'Demo Textiles (demo)' } });
@@ -17,9 +17,14 @@ const people = [['Sunita Rao', 'Cashier', 18000], ['Ravi Kumar', 'Sales', 14000]
   // Pay types: Lakshmi is paid by the day (₹650 for each day worked), Rohan by the hour (₹110, from his punches).
   ['Lakshmi Devi', 'Helper', 650, 'Daily'], ['Rohan Shetty', 'Packing', 110, 'Hourly'],
   // Deepa does the billing counter; Suresh (security) joined on the 10th of last month, so his first salary is part of a month.
-  ['Deepa Hegde', 'Billing', 15000], ['Suresh Babu', 'Security', 13000]] as const;
+  ['Deepa Hegde', 'Billing', 15000], ['Suresh Babu', 'Security', 13000],
+  // Anita left on the 20th of last month (marked as left below). Her last salary isn't saved yet and her bank details,
+  // contact and one paper are still on file, so the whole leaving flow shows on first open.
+  ['Anita Joseph', 'Sales', 13000]] as const;
 const today = todayIst();
 const prev = new Date(); prev.setUTCDate(1); prev.setUTCMonth(prev.getUTCMonth() - 1);
+const anitaLastDay = `${prev.toISOString().slice(0, 7)}-20`;
+const lastDay = (name: string) => (name === 'Anita Joseph' ? anitaLastDay : null);
 // Two months of history: the month before last (payslips saved at the end, so My pay has payslips to open) and last
 // month (left open, so the owner can try marks, fixes and "Save payslips" herself), plus this month so far.
 const prev2Month = nextMonth(prev.toISOString().slice(0, 7), -1);
@@ -44,7 +49,7 @@ for (const [name, designation, salary, payType = 'Monthly'] of people) {
   const u = await prisma.user.create({ data: { businessId: b.id, name, designation, mobile: `90000000${String(n++).padStart(2, '0')}`, passwordHash: pw, monthlySalaryMinor: salary * 100, payType, joiningDate: joined(name), shiftId,
     // Priya (9000000005) is the manager: the team's day, leaves and claims, but no pay, billing or settings.
     isManager: name === 'Priya Nair' } });
-  for (const date of dates.filter((d) => d >= joined(name))) {
+  for (const date of dates.filter((d) => d >= joined(name) && d <= (lastDay(name) ?? d))) {
     const r = (date.charCodeAt(9) * 7 + name.length * 13) % 29;
     if (r === 0) continue; // absent
     if (r === 1) { await prisma.dayMark.create({ data: { businessId: b.id, userId: u.id, date, status: 'Leave', byUserId: u.id } }); continue; }
@@ -149,13 +154,20 @@ await prisma.staffDocument.create({ data: { businessId: b.id, userId: ravi.id, k
   sizeBytes: letter.length, uploadedByUserId: owner.id } });
 await prisma.staffDocument.create({ data: { businessId: b.id, userId: ravi.id, kind: 'Bank', label: 'Passbook first page (demo)', file: new Uint8Array(bill), fileType: 'image/png', sizeBytes: bill.length, uploadedByUserId: ravi.id } });
 
+// Anita left on the 20th of last month, marked as left the way the owner's sheet does it (signed out, logged). Her
+// last salary (last month, up to the 20th) is waiting on Salaries, and her ID copy and bank details are still kept.
+const anita = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: 'Anita Joseph' } });
+await prisma.user.update({ where: { id: anita.id }, data: { active: false, leftOn: anitaLastDay, sessionVersion: { increment: 1 } } });
+await prisma.auditEvent.create({ data: { businessId: b.id, byUserId: owner.id, action: 'staff.edit', detail: `Anita Joseph (marked as left, last day ${dayWords(anitaLastDay)})` } });
+await prisma.staffDocument.create({ data: { businessId: b.id, userId: anita.id, kind: 'Aadhaar', label: 'ID card copy (demo)', file: new Uint8Array(bill), fileType: 'image/png', sizeBytes: bill.length, uploadedByUserId: owner.id } });
+
 // Billing: the shop "signed up" at the start of the month before last (its free month), so last month has a
 // Roll Call invoice waiting to be marked as paid.
 const signup = new Date(`${nextMonth(prevMonth, -1)}-01T06:00:00Z`);
 const billed = await prisma.business.update({ where: { id: b.id }, data: { createdAt: signup, billingAddress: '14 Market Road, Jayanagar, Bengaluru 560041' } });
 await syncInvoices(billed);
 
-console.log('Demo shop ready. Owner: 9000000001 / demo-pass-123. Staff: 9000000002 to 9000000013, same password. Manager: Priya, 9000000005.');
+console.log('Demo shop ready. Owner: 9000000001 / demo-pass-123. Staff: 9000000002 to 9000000013, same password (Anita, 9000000014, has left). Manager: Priya, 9000000005.');
 await prisma.$disconnect();
 
 /** A one-page made-up offer letter as a PDF, so the demo has a paper on file. */

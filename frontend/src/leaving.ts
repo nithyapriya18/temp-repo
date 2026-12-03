@@ -49,6 +49,13 @@ export function lastDayHint(firstName: string, day: string, today: string, still
   return `${pay}. Save their last payslip on Salaries for ${monthWords(day.slice(0, 7))}.${signOut}`;
 }
 
+/** What Roll Call still keeps about someone ("1 paper, bank details and contact and address"), or empty. */
+export function keptAfterLeaving(p: { documents?: number; bankAccount?: string | null; bankIfsc?: string | null; emergencyName?: string | null; emergencyMobile?: string | null; address?: string | null }): string {
+  const parts = [p.documents ? `${p.documents} paper${p.documents === 1 ? '' : 's'}` : '', p.bankAccount || p.bankIfsc ? 'bank details' : '',
+    p.emergencyName || p.emergencyMobile || p.address ? 'contact and address' : ''].filter(Boolean);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] ?? '';
+}
+
 /** The second line under a leaver on the Staff list (empty when there is nothing to say). */
 export function leftRowNote(kept: string, leftOn: string | null | undefined, lastSavedMonth: string | null | undefined): string {
   const notSaved = lastSalary(leftOn, lastSavedMonth).state === 'notSaved';

@@ -20,16 +20,19 @@ export async function shiftFor(b: Business, u: Pick<User, 'shiftId'>): Promise<S
   return shiftOf(b, u.shiftId, await prisma.shift.findMany({ where: { id: u.shiftId, businessId: b.id } }));
 }
 
-/** Every active staff member's status for one date, with their punches. */
+/**
+ * Every staff member's status for one date, with their punches: everyone here, and for a past date also anyone who
+ * has left since (that day was on or before their last day), so their last days can still be fixed.
+ */
 export async function dayBoard(b: Business, date: string) {
+  const today = todayIst();
   const [staff, punches, marks, holidays, shifts] = await Promise.all([
-    prisma.user.findMany({ where: { businessId: b.id, active: true, role: 'Staff' }, orderBy: { name: 'asc' } }),
+    prisma.user.findMany({ where: { businessId: b.id, role: 'Staff', OR: [{ active: true }, ...(date < today ? [{ leftOn: { gte: date } }] : [])] }, orderBy: { name: 'asc' } }),
     prisma.punch.findMany({ where: { businessId: b.id, date } }),
     prisma.dayMark.findMany({ where: { businessId: b.id, date } }),
     holidayMap(b.id, date, date),
     listShifts(b.id),
   ]);
-  const today = todayIst();
   const holiday = holidays.has(date);
   return staff.map((u) => {
     const mine = punches.filter((p) => p.userId === u.id);
@@ -112,10 +115,13 @@ export async function monthDays(b: Business, users: User[], month: string) {
       const timeOut = at('Out');
       const holiday = holidays.has(date);
       const dayOff = isDayOff(date, b.weeklyOff, holiday);
-      const beforeJoining = Boolean(u.joiningDate && date < u.joiningDate);
+      // Not on the books that day: before joining, or after the last day of someone who has left. Shown as Off (not
+      // absent), and flagged so pay still divides by the whole month's working days (see workingDaysOf).
+      const beforeJoining = Boolean(u.joiningDate && date < u.joiningDate) || Boolean(!u.active && u.leftOn && date > u.leftOn);
       const status: DayStatus = beforeJoining ? 'Off'
         : dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: shift.start, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status, holiday, nightSplit: split });
       const day: MonthDay = { date, status };
+      if (beforeJoining) day.notEmployed = true;
       if (status === 'Leave' && mark?.leaveTypeId) day.leaveTypeId = mark.leaveTypeId;
       if (status === 'Leave' && mark?.half) day.half = true;
       if (holiday) day.holiday = holidays.get(date);
@@ -142,7 +148,7 @@ export async function monthDays(b: Business, users: User[], month: string) {
  * half-day leave; `dayOff` is the weekly off or a holiday; `overtimeMinutes` is that day's overtime, if any; `noOut`
  * marks a day with an In (`timeIn`) and no Out that the owner should fix.
  */
-export type MonthDay = { date: string; status: DayStatus; leaveTypeId?: string; half?: boolean; holiday?: string; dayOff?: boolean; overtimeMinutes?: number; workedMinutes?: number; noOut?: boolean; timeIn?: string };
+export type MonthDay = { date: string; status: DayStatus; notEmployed?: boolean; leaveTypeId?: string; half?: boolean; holiday?: string; dayOff?: boolean; overtimeMinutes?: number; workedMinutes?: number; noOut?: boolean; timeIn?: string };
 
 /** Paid leave left per type at the start of a month: each type's yearly allowance minus leave marked earlier that year. */
 async function leaveLeftAt(b: Business, userId: string, month: string) {

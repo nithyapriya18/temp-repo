@@ -80,10 +80,10 @@ describe('owner reports', () => {
     const list = await reports(owner);
     expect(list.map((m) => m.month)).toEqual([prev2Month, prevMonth, thisMonth]);
     expect(list.map((m) => m.finished)).toEqual([true, true, false]);
-    // Suresh joined last month: 11 people the month before, 12 since.
-    expect(list.map((m) => m.people)).toEqual([11, 12, 12]);
-    expect(list[0]).toMatchObject({ savedPayslips: 11, payslips: 11 });
-    expect(list[1]).toMatchObject({ savedPayslips: 0, payslips: 12 });
+    // Suresh joined last month and Anita left on its 20th: 12 people the month before, 13 last month, 12 now.
+    expect(list.map((m) => m.people)).toEqual([12, 13, 12]);
+    expect(list[0]).toMatchObject({ savedPayslips: 12, payslips: 12 });
+    expect(list[1]).toMatchObject({ savedPayslips: 0, payslips: 13 });
     // Only 3 months exist, so asking for 2 shows the last 2.
     expect((await call(owner, '/owner/reports?months=2')).data.months.map((m: any) => m.month)).toEqual([prevMonth, thisMonth]);
   });
@@ -171,7 +171,7 @@ describe('owner reports', () => {
     expect((await call(owner, `/owner/staff/${arjun.userId}`, { active: false }, 'PATCH')).status).toBe(200);
     // Marked as left today, he worked all of last month, so that open month still pays him.
     const leftToday = (await reports(owner)).find((m) => m.month === prevMonth);
-    expect(leftToday.people).toBe(12);
+    expect(leftToday.people).toBe(13);
     expect(leftToday.staff.some((p: any) => p.userId === arjun.userId)).toBe(true);
     // Say he really left on the last day of the saved month: from then on he is off.
     const [y, m] = prev2Month.split('-').map(Number);
@@ -179,9 +179,11 @@ describe('owner reports', () => {
     const after = await reports(owner);
     const saved = after.find((m) => m.month === prev2Month);
     expect(saved.costMinor).toBe(before[0].costMinor);
-    expect(saved.staff.find((p: any) => p.userId === arjun.userId)).toMatchObject({ costMinor: arjun.costMinor, saved: true, workingDays: 0 });
+    // His attendance that month still counts (he was there all month), as before he left.
+    expect(saved.staff.find((p: any) => p.userId === arjun.userId)).toMatchObject({ costMinor: arjun.costMinor, saved: true, workingDays: arjun.workingDays, lateDays: arjun.lateDays });
+    expect(arjun.workingDays).toBeGreaterThan(20);
     const open = after.find((m) => m.month === prevMonth);
-    expect(open.people).toBe(11);
+    expect(open.people).toBe(12);
     expect(open.staff.some((p: any) => p.userId === arjun.userId)).toBe(false);
   });
 
@@ -194,7 +196,8 @@ describe('owner reports', () => {
     const arjun = saved.rows.find((r: any) => r.name === 'Arjun Gowda');
     expect(arjun).toMatchObject({ released: true, leftNote: 'Switched off since' });
     expect(arjun.payslipId).toBeTruthy();
-    expect(saved.rows.filter((r: any) => r.leftNote)).toHaveLength(1);
+    // Arjun, and Anita (the demo's leaver), both saved that month before leaving.
+    expect(saved.rows.filter((r: any) => r.leftNote).map((r: any) => r.name).sort()).toEqual(['Anita Joseph', 'Arjun Gowda']);
     expect(saved.rows.filter((r: any) => !r.leftNote).every((r: any) => r.leftNote === null)).toBe(true);
     expect(saved.totalMinor).toBe(list.find((m) => m.month === prev2Month).netMinor);
     // The owner can still open the payslip PDF.
