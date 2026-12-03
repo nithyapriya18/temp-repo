@@ -130,6 +130,10 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   and two months of history. The month before last is saved the way the owner's "Save payslips" saves it (same code,
   `releasePayslips()`), so every staff member has a payslip to open on My pay → Details; Arjun's small advance was repaid
   on it and Imran's auto fare paid back. Last month is left open to try marks, fixes and saving. 274 tests.
+- 4 Dec (night build, round 23): owner Reports (Month tab → Reports): four bar charts by month (attendance %, late
+  days, overtime, salary cost = the register's cost to business), the running month drawn lighter as "so far"; tap a
+  month for its numbers; Show details opens a table by month and one by person; Excel download (By month, By person).
+  Covers up to 6 months back to the sign-up month or the first record. 289 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

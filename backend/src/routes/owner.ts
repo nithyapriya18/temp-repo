@@ -14,6 +14,7 @@ import { holidayMap, savedMonths } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveView, overBalance, writeLeaveMarks } from '../lib/leaves.js';
 import { addMinutes, allowanceList, asPayType, PAY_TYPES, payText, type PayType, hoursText, MAX_ALLOWANCES, type Allowance, leaveRangeProblem, MAIN_SHIFT_NAME, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, shiftHoursText, shiftProblem, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendRegister } from '../lib/register.js';
+import { reportMonths, sendReport } from '../lib/reports.js';
 import { business, ClaimsChanged, dayBoard, listShifts, monthDays, registerRows, releasePayslips, salaries } from '../lib/service.js';
 import { isoDate, isoMonth } from '../lib/validate.js';
 
@@ -313,6 +314,21 @@ owner.get('/salary-register.xlsx', async (req, res) => {
   if (!month.success) return res.status(400).json({ error: 'Pick the month for the salary register.' });
   const b = await business(req.user!.businessId);
   await sendRegister(res, b, month.data, await registerRows(b, month.data), month.data < todayIst().slice(0, 7));
+});
+
+// Reports: attendance, late, overtime and salary cost for the last few months (6 unless ?months= says 1 to 12).
+const reportCount = (q: unknown) => z.coerce.number().int().min(1).max(12).safeParse(q ?? 6);
+owner.get('/reports', async (req, res) => {
+  const count = reportCount(req.query.months);
+  if (!count.success) return res.status(400).json({ error: 'Reports cover 1 to 12 months.' });
+  const b = await business(req.user!.businessId);
+  res.json({ today: todayIst(), months: await reportMonths(b, count.data) });
+});
+owner.get('/reports.xlsx', async (req, res) => {
+  const count = reportCount(req.query.months);
+  if (!count.success) return res.status(400).json({ error: 'Reports cover 1 to 12 months.' });
+  const b = await business(req.user!.businessId);
+  await sendReport(res, b, await reportMonths(b, count.data));
 });
 
 owner.post('/salaries/release', async (req, res) => {

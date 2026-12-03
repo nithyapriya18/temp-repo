@@ -90,6 +90,29 @@ h2 { margin: 0; font: 700 18px/1.2 var(--display); }
 .count b { display: block; font: 700 24px/1.1 var(--display); }
 .count span { font-size: 12px; color: var(--muted); }
 .grid-wrap { overflow-x: auto; }
+/* Reports: small bar charts (one measure each, one hue), two per row on a phone, four on a wide screen. */
+.charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (min-width: 720px) { .charts { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.chart { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.chart figcaption { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.chart figcaption .meta { font-size: 11px; line-height: 1.3; }
+.bars { display: flex; align-items: flex-end; gap: 2px; }
+.bar-col { flex: 1 1 0; min-width: 0; min-height: 44px; border: 0; background: none; color: var(--ink); padding: 4px 0; border-radius: 10px; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.bar-col[aria-pressed="true"] { background: var(--chip); }
+.bar-val { font-size: 10px; color: var(--muted); white-space: nowrap; }
+.bar-col[aria-pressed="true"] .bar-val { color: var(--ink); font-weight: 700; }
+.bar-track { display: flex; align-items: flex-end; width: 100%; justify-content: center; border-bottom: 1px solid var(--line); }
+.bar { display: block; width: min(22px, 70%); background: var(--primary); border-radius: 4px 4px 0 0; }
+/* The month still running: a lighter bar with a dashed outline, so "so far" never reads as a drop. */
+.bar.running { background: color-mix(in srgb, var(--primary) 35%, transparent); outline: 1px dashed var(--primary); outline-offset: -1px; }
+.bar-month { font-size: 11px; color: var(--muted); line-height: 1.1; text-align: center; }
+.bar-month small { display: block; font-size: 9px; }
+.rtable { border-collapse: collapse; font-size: 13px; width: 100%; white-space: nowrap; }
+.rtable caption { text-align: left; font-weight: 700; padding: 2px 4px 8px; }
+.rtable th { font-weight: 500; color: var(--muted); text-align: right; padding: 6px; }
+.rtable td { text-align: right; padding: 8px 6px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.rtable th:first-child, .rtable td:first-child { text-align: left; position: sticky; left: 0; background: var(--card); }
+.rtable tr[aria-selected="true"] td { font-weight: 700; }
 .mgrid { border-collapse: separate; border-spacing: 3px; font-size: 11px; }
 .mgrid th { font-weight: 500; color: var(--muted); }
 .mgrid td.n { white-space: nowrap; padding-right: 8px; font-size: 13px; position: sticky; left: 0; background: var(--card); }

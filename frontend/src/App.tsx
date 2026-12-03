@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 import { ChangePassword, Welcome } from './screens/Auth';
 import { OwnerMonth, OwnerSalaries, OwnerSettings, OwnerStaff, OwnerToday } from './screens/Owner';
+import { OwnerReports } from './screens/Reports';
 import { StaffHome, StaffPay } from './screens/Staff';
 import { Icon } from './ui';
 
@@ -32,10 +33,14 @@ export function App() {
   if (me.user.mustChangePassword) return <ChangePassword name={me.user.name} onDone={refresh} />;
 
   const tabs = owner ? OWNER_TABS : STAFF_TABS;
-  const current = tabs.some(([id]) => id === tab) ? tab : tabs[0][0];
+  // Reports open from the Month tab (no tab of their own, so the bar stays at five on a phone).
+  const reports = owner && tab === 'reports';
+  const current = reports ? 'month' : tabs.some(([id]) => id === tab) ? tab : tabs[0][0];
   let screen;
-  if (owner) {
-    screen = { today: <OwnerToday me={me} go={go} />, month: <OwnerMonth />, salaries: <OwnerSalaries />, staff: <OwnerStaff />, settings: <OwnerSettings me={me} onSaved={refresh} /> }[current];
+  if (reports) {
+    screen = <OwnerReports go={go} />;
+  } else if (owner) {
+    screen = { today: <OwnerToday me={me} go={go} />, month: <OwnerMonth go={go} />, salaries: <OwnerSalaries />, staff: <OwnerStaff />, settings: <OwnerSettings me={me} onSaved={refresh} /> }[current];
   } else {
     screen = current === 'pay' ? <StaffPay /> : <StaffHome me={me} />;
   }

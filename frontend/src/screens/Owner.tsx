@@ -141,7 +141,7 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
   </>;
 }
 
-export function OwnerMonth() {
+export function OwnerMonth({ go }: { go: (h: string) => void }) {
   const [month, setMonth] = useState<string | null>(null);
   const { data, error } = useLoad<{ month: string; people: { id: string; name: string; days: { date: string; status: Status; half?: boolean; holiday?: string; overtimeMinutes?: number }[] }[] }>(`/owner/month${month ? `?month=${month}` : ''}`);
   if (error) return <div className="error">{error}</div>;
@@ -180,6 +180,7 @@ export function OwnerMonth() {
       </table>
     </div>
     <p className="meta" style={{ margin: 0 }}>To change a day, open Today, go back to that date with the arrows, and tap the name.</p>
+    <button className="btn soft" onClick={() => go('reports')}>Reports: attendance, late, overtime and salary cost by month</button>
   </>;
 }
 

@@ -16,6 +16,11 @@ type Cell = string | number;
 const rs = (minor: number) => minor / 100;
 const hrs = (minutes: number) => Math.round((minutes / 60) * 100) / 100;
 
+/** Gross earned = pay + overtime + allowances − unpaid cut. */
+export const grossEarnedMinor = (r: SalaryRow) => r.grossMinor + r.overtimeMinor + r.allowanceMinor - r.unpaidDeductionMinor;
+/** What a person's month costs the business: gross earned + employer PF + employer ESI. Bills paid back aren't pay. */
+export const costToBusinessMinor = (r: SalaryRow) => grossEarnedMinor(r) + r.pfEmployerMinor + r.esiEmployerMinor;
+
 /**
  * The register as plain data: columns, one line per person, and the Total line.
  * Gross earned = pay + overtime + allowances − unpaid cut. Net = gross earned − deductions + claims paid back.
@@ -37,7 +42,7 @@ export function registerTable(rows: SalaryRow[]) {
     { title: 'Payslip', width: 12 },
   ];
   const lines: Cell[][] = rows.map((r) => {
-    const grossEarned = r.grossMinor + r.overtimeMinor + r.allowanceMinor - r.unpaidDeductionMinor;
+    const grossEarned = grossEarnedMinor(r);
     const deductions = r.professionalTaxMinor + r.pfMinor + r.esiMinor + r.advanceDeductionMinor;
     const hourly = r.payType === 'Hourly';
     return [
@@ -48,7 +53,7 @@ export function registerTable(rows: SalaryRow[]) {
       rs(r.allowanceMinor), rs(r.unpaidDeductionMinor), rs(grossEarned),
       rs(r.professionalTaxMinor), rs(r.pfMinor), rs(r.esiMinor), rs(r.advanceDeductionMinor), rs(deductions),
       rs(r.reimbursementMinor), rs(r.netMinor),
-      rs(r.pfEmployerMinor), rs(r.esiEmployerMinor), rs(grossEarned + r.pfEmployerMinor + r.esiEmployerMinor),
+      rs(r.pfEmployerMinor), rs(r.esiEmployerMinor), rs(costToBusinessMinor(r)),
       r.released ? 'Saved' : 'Not saved yet',
     ];
   });
