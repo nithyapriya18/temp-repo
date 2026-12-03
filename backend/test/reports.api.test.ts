@@ -177,4 +177,26 @@ describe('owner reports', () => {
     expect(open.people).toBe(11);
     expect(open.staff.some((p: any) => p.userId === arjun.userId)).toBe(false);
   });
+
+  it('Salaries still shows a switched-off person’s saved payslip, read-only, so its total matches Reports', async () => {
+    // Runs after the test above, so Arjun is already switched off.
+    const owner = await login('9000000001');
+    const { prevMonth, prev2Month } = months();
+    const list = await reports(owner);
+    const saved = (await call(owner, `/owner/salaries?month=${prev2Month}`)).data;
+    const arjun = saved.rows.find((r: any) => r.name === 'Arjun Gowda');
+    expect(arjun).toMatchObject({ released: true, leftNote: 'Switched off since' });
+    expect(arjun.payslipId).toBeTruthy();
+    expect(saved.rows.filter((r: any) => r.leftNote)).toHaveLength(1);
+    expect(saved.rows.filter((r: any) => !r.leftNote).every((r: any) => r.leftNote === null)).toBe(true);
+    expect(saved.totalMinor).toBe(list.find((m) => m.month === prev2Month).netMinor);
+    // The owner can still open the payslip PDF.
+    expect((await fetch(`${base}/api/owner/payslips/${arjun.payslipId}.pdf`, { headers: { cookie: owner.cookie } })).status).toBe(200);
+    // Saving it again does nothing: it is already saved.
+    expect((await call(owner, '/owner/salaries/release', { month: prev2Month, userIds: [arjun.userId] })).data.released).toBe(0);
+    // In the month not yet saved he is simply gone (nothing was paid to him).
+    const open = (await call(owner, `/owner/salaries?month=${prevMonth}`)).data;
+    expect(open.rows.some((r: any) => r.name === 'Arjun Gowda')).toBe(false);
+    expect(open.totalMinor).toBe(list.find((m) => m.month === prevMonth).netMinor);
+  });
 });

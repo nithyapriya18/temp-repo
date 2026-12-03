@@ -58,7 +58,7 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 }, 60_000);
 
-type Row = { userId: string; name: string; netMinor: number; released: boolean };
+type Row = { userId: string; name: string; netMinor: number; released: boolean; leftNote: string | null };
 type Register = { status: number; type: string | null; disposition: string | null; title: string[]; head: string[]; people: Record<string, Record<string, unknown>>; total: Record<string, unknown> };
 
 describe('Salary register, end to end', () => {
@@ -160,11 +160,12 @@ describe('Salary register, end to end', () => {
     const kamalNet = (await salaries()).rows.find((r) => r.userId === ids.kamal)!.netMinor;
     expect((await call(owner, `/owner/staff/${ids.kamal}`, { active: false }, 'PATCH')).status).toBe(200);
     const s = await salaries();
-    expect(s.rows.map((r) => r.name)).not.toContain('Kamal Nath'); // Salaries lists the people working now
+    // Salaries still shows his saved payslip, marked as switched off, so its total is what was really paid.
+    expect(s.rows.find((r) => r.name === 'Kamal Nath')).toMatchObject({ released: true, netMinor: kamalNet, leftNote: 'Switched off since' });
     const reg = await register(owner, lastMonth);
     expect(Object.keys(reg.people)).toEqual(['Asha Rao', 'Devi Rao', 'Hari Das', 'Kamal Nath']);
     expect(reg.people['Kamal Nath']).toMatchObject({ Payslip: 'Saved', 'Net pay (Rs)': kamalNet / 100 });
-    expect(reg.total['Net pay (Rs)']).toBe((s.totalMinor + kamalNet) / 100);
+    expect(reg.total['Net pay (Rs)']).toBe(s.totalMinor / 100);
     expect(reg.title[2]).toMatch(/^1 of 4 payslips saved/);
   });
 

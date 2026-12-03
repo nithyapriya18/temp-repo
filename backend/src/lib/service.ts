@@ -135,7 +135,7 @@ export async function salaries(b: Business, month: string) {
     const adv = advanceDeductions(advances.get(u.id) ?? [], month, pay.netMinor);
     const claimLines = claims.get(u.id) ?? [];
     const reimbursementMinor = claimLines.reduce((s, c) => s + c.amountMinor, 0);
-    rows.push({ ...common, payType: pay.payType, payRateMinor: u.monthlySalaryMinor!, workedMinutes: pay.workedMinutes, grossMinor: pay.grossMinor, workingDays: pay.workingDays, paidDays: pay.paidDays, unpaidDays: pay.unpaidDays,
+    rows.push({ ...common, leftNote: null, payType: pay.payType, payRateMinor: u.monthlySalaryMinor!, workedMinutes: pay.workedMinutes, grossMinor: pay.grossMinor, workingDays: pay.workingDays, paidDays: pay.paidDays, unpaidDays: pay.unpaidDays,
       unpaidDeductionMinor: pay.unpaidDeductionMinor, overtimeMinutes: pay.overtimeMinutes, overtimeMinor: pay.overtimeMinor,
       allowanceMinor: pay.allowanceMinor, allowanceLines: pay.allowanceLines, professionalTaxMinor: pay.professionalTaxMinor,
       pfMinor: pay.pfMinor, esiMinor: pay.esiMinor, pfEmployerMinor: pay.pfEmployerMinor, esiEmployerMinor: pay.esiEmployerMinor, advanceDeductionMinor: adv.totalMinor,
@@ -152,7 +152,9 @@ function slipRow(u: User, slip: Payslip) {
     allowanceMinor: slip.allowanceMinor, allowanceLines: allowanceList(slip.allowanceLines), professionalTaxMinor: slip.professionalTaxMinor,
     pfMinor: slip.pfMinor, esiMinor: slip.esiMinor, pfEmployerMinor: slip.pfEmployerMinor, esiEmployerMinor: slip.esiEmployerMinor, advanceDeductionMinor: slip.advanceDeductionMinor,
     advanceLines: [] as { advanceId: string; amountMinor: number }[], reimbursementMinor: slip.reimbursementMinor,
-    claimLines: [] as { claimId: string; amountMinor: number }[], netMinor: slip.netMinor };
+    claimLines: [] as { claimId: string; amountMinor: number }[], netMinor: slip.netMinor,
+    /** Set only on a saved payslip of someone no longer on Salaries: why they are shown read-only. */
+    leftNote: null as string | null };
 }
 
 /** One person's line on Salaries (and the salary register). */
@@ -165,7 +167,14 @@ export type SalaryRow = ReturnType<typeof slipRow>;
 export async function registerRows(b: Business, month: string): Promise<SalaryRow[]> {
   const rows = await salaries(b, month);
   const others = await prisma.payslip.findMany({ where: { businessId: b.id, month, status: 'Released', userId: { notIn: rows.map((r) => r.userId) } }, include: { user: true } });
-  return [...rows, ...others.map((s) => slipRow(s.user, s))].sort((a, z) => a.name.localeCompare(z.name));
+  return [...rows, ...others.map((s) => ({ ...slipRow(s.user, s), leftNote: leftNoteFor(s.user) }))].sort((a, z) => a.name.localeCompare(z.name));
+}
+
+/** Why someone paid in a month is no longer on Salaries. */
+function leftNoteFor(u: User): string {
+  if (!u.active) return 'Switched off since';
+  if (u.role !== 'Staff') return 'No longer staff';
+  return 'No pay set now';
 }
 
 /** A claim changed while the salary was being worked out; the payslip for `name` was not saved. */

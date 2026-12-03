@@ -304,7 +304,9 @@ owner.get('/month', async (req, res) => {
 owner.get('/salaries', async (req, res) => {
   const month = isoMonth.safeParse(req.query.month).data ?? todayIst().slice(0, 7);
   const b = await business(req.user!.businessId);
-  const rows = await salaries(b, month);
+  // Everyone paid that month, including saved payslips of people switched off since (shown read-only),
+  // so this total always equals the salary register and Reports.
+  const rows = await registerRows(b, month);
   res.json({ month, finished: month < todayIst().slice(0, 7), businessName: b.name, rows, totalMinor: rows.reduce((s, r) => s + r.netMinor, 0) });
 });
 

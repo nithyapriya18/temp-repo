@@ -134,6 +134,9 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   days, overtime, salary cost = the register's cost to business), the running month drawn lighter as "so far"; tap a
   month for its numbers; Show details opens a table by month and one by person; Excel download (By month, By person).
   Covers up to 6 months back to the sign-up month or the first record. 289 tests.
+- 4 Dec (night build, round 24): Salaries also lists the saved payslip of anyone paid that month who has since been
+  switched off, read-only ("Switched off since, payslip saved", PDF still opens, no Save or WhatsApp), and the header
+  says "11 staff + 1 who left". The Salaries total now always equals the salary register and Reports. 290 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

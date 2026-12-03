@@ -185,7 +185,9 @@ export function OwnerMonth({ go }: { go: (h: string) => void }) {
 }
 
 interface SalaryRow { userId: string; name: string; mobile: string; monthlyMinor: number; released: boolean; payslipId: string | null; netMinor: number; paidDays: number; unpaidDays: number; unpaidDeductionMinor: number; professionalTaxMinor: number; advanceDeductionMinor: number; reimbursementMinor: number; overtimeMinutes: number; overtimeMinor: number;
-  pfMinor?: number; esiMinor?: number; pfEmployerMinor?: number; esiEmployerMinor?: number; allowanceMinor?: number; payType?: PayType; payRateMinor?: number; workedMinutes?: number }
+  pfMinor?: number; esiMinor?: number; pfEmployerMinor?: number; esiEmployerMinor?: number; allowanceMinor?: number; payType?: PayType; payRateMinor?: number; workedMinutes?: number;
+  /** A saved payslip of someone no longer on Salaries (switched off since): shown read-only so the total matches what was paid. */
+  leftNote?: string | null }
 
 export function OwnerSalaries() {
   const [month, setMonth] = useState<string | null>(null);
@@ -201,13 +203,15 @@ export function OwnerSalaries() {
   };
   const waText = (r: SalaryRow) => encodeURIComponent(`Hello ${r.name.split(' ')[0]}, your ${monthName(data.month)} salary from ${data.businessName} is ${rupees(r.netMinor)} (${r.payType === 'Hourly' ? `${hours(r.workedMinutes ?? 0)} worked` : `${r.paidDays} paid days`}${r.unpaidDays ? `, ${r.unpaidDays} unpaid` : ''}${r.overtimeMinor ? `, including ${rupees(r.overtimeMinor)} for ${hours(r.overtimeMinutes)} overtime` : ''}${r.reimbursementMinor ? `, including ${rupees(r.reimbursementMinor)} for bills you paid` : ''}). Your payslip is in Roll Call under My pay.`);
   const pending = data.rows.filter((r) => !r.released);
+  const leftCount = data.rows.filter((r) => r.leftNote).length;
+  const staffText = `${data.rows.length - leftCount} staff${leftCount ? ` + ${leftCount} who left` : ''}`;
   // PF and ESI the business pays on top of the salaries above (not taken from anyone's pay).
   const employerMinor = data.rows.reduce((s, r) => s + (r.pfEmployerMinor ?? 0) + (r.esiEmployerMinor ?? 0), 0);
   return <>
     <div className="band stack" style={{ gap: 6, marginTop: -16 }}>
       <div style={{ height: 10 }} />
       <div className="row">
-        <span className="grow" style={{ fontSize: 13, opacity: .85 }}>{monthName(data.month)} salaries · {data.rows.length} staff</span>
+        <span className="grow" style={{ fontSize: 13, opacity: .85 }}>{monthName(data.month)} salaries · {staffText}</span>
         <button className="icon-btn" style={{ background: 'transparent', color: 'inherit' }} aria-label="Month before" onClick={() => setMonth(shiftMonth(data.month, -1))}><Icon name="back" /></button>
         <button className="icon-btn" style={{ background: 'transparent', color: 'inherit' }} aria-label="Next month" onClick={() => setMonth(shiftMonth(data.month, 1))}><Icon name="next" /></button>
       </div>
@@ -221,7 +225,7 @@ export function OwnerSalaries() {
     {data.rows.map((r) => (
       <div key={r.userId} className="card row" style={{ padding: 12 }}>
         <div className="grow">
-          <div style={{ fontWeight: 600 }}>{r.name}</div>
+          <div style={{ fontWeight: 600 }}>{r.name}{r.leftNote && <span className="meta" style={{ fontWeight: 400 }}> · {r.leftNote}, payslip saved</span>}</div>
           <div className="meta">{r.payType === 'Hourly' ? <span style={{ whiteSpace: 'nowrap' }}>{hours(r.workedMinutes ?? 0)} at {payLabel(r.payRateMinor ?? 0, 'Hourly')}</span>
             : <>{r.paidDays} days paid{r.payType === 'Daily' ? ` at ${payLabel(r.payRateMinor ?? 0, 'Daily')}` : ''}</>}{r.unpaidDays ? <> · <span style={{ whiteSpace: 'nowrap' }}>{r.unpaidDays} unpaid (−{rupees(r.unpaidDeductionMinor)})</span></> : null}{r.overtimeMinutes ? <> · <span style={{ whiteSpace: 'nowrap' }}>OT {hours(r.overtimeMinutes)}{r.overtimeMinor ? ` +${rupees(r.overtimeMinor)}` : ' (not paid)'}</span></> : null}{r.allowanceMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Allowances +{rupees(r.allowanceMinor)}</span></> : null}{r.professionalTaxMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PT −{rupees(r.professionalTaxMinor)}</span></> : null}{r.pfMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PF −{rupees(r.pfMinor)}</span></> : null}{r.esiMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>ESI −{rupees(r.esiMinor)}</span></> : null}{r.advanceDeductionMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Advance −{rupees(r.advanceDeductionMinor)}</span></> : null}{r.reimbursementMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Bills +{rupees(r.reimbursementMinor)}</span></> : null}</div>
         </div>
@@ -229,7 +233,7 @@ export function OwnerSalaries() {
           <div className="num" style={{ fontWeight: 700 }}>{rupees(r.netMinor)}</div>
           {r.released && r.payslipId && <a className="meta" href={`/api/owner/payslips/${r.payslipId}.pdf`} target="_blank" rel="noreferrer">PDF</a>}
         </div>
-        {data.finished && (r.released
+        {data.finished && !r.leftNote && (r.released
           ? <a className="btn small soft" href={`https://wa.me/91${r.mobile}?text=${waText(r)}`} target="_blank" rel="noreferrer" aria-label={`Tell ${r.name} on WhatsApp`} style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}>WhatsApp</a>
           : <button className="btn small" onClick={() => release([r.userId])}>Save</button>)}
       </div>
