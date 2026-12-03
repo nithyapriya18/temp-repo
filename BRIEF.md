@@ -142,6 +142,11 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   Bills (expense claims). Never pay, salaries, advances, payslips, reports, billing, settings, shifts, holidays or
   adding staff; the staff list they see has no pay. They can't mark, fix or approve their own days, leave or bills
   (the owner does). Every change is logged with their name. Demo manager: Priya Nair, 9000000005. 298 tests.
+- 4 Dec (night build, round 26): staff languages and brand fonts. My pay → Language: English, हिंदी, ಕನ್ನಡ, தமிழ்
+  (kept on the phone). Punch, My pay, the payslip sheet and the staff tabs switch; day and month names follow.
+  Hindi, Kannada and Tamil are first drafts that NEED A HUMAN CHECK, and the screen says so. Leave, advance and
+  claim sections and server messages are still English. A late reason typed in Hindi/Kannada/Tamil is now accepted
+  (it used to be refused as too short). Fonts are now Instrument Serif/Sans with Noto Sans for the Indian scripts. 304 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

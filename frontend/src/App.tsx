@@ -5,7 +5,11 @@ import { OwnerMonth, OwnerSalaries, OwnerSettings, OwnerStaff, OwnerToday } from
 import { OwnerClaims } from './screens/Claims';
 import { OwnerReports } from './screens/Reports';
 import { StaffHome, StaffPay } from './screens/Staff';
-import { Icon } from './ui';
+import type { Key } from './i18n';
+import { Icon, useT } from './ui';
+
+// Staff tabs are in the staff member's language; the owner's and the manager's team tabs stay English like their screens.
+const TAB_KEY: Partial<Record<string, Key>> = { punch: 'tabPunch', pay: 'tabPay' };
 
 export interface Me {
   /** manager: a staff member who also runs the team's day, leaves and claims (never pay, billing or settings). */
@@ -26,6 +30,7 @@ function useHash(fallback: string) {
 }
 
 export function App() {
+  const t = useT();
   const [me, setMe] = useState<Me | null>(null);
   const refresh = useCallback(() => api<Me>('/auth/me').then(setMe).catch(() => setMe({ user: null })), []);
   useEffect(() => { refresh(); }, [refresh]);
@@ -62,7 +67,7 @@ export function App() {
         <div className="tabs-in">
           {tabs.map(([id, label, icon]) => (
             <button key={id} className="tab" aria-current={current === id ? 'page' : undefined} onClick={() => go(id)}>
-              <Icon name={icon} />{label}
+              <Icon name={icon} />{!owner && TAB_KEY[id] ? t(TAB_KEY[id]!) : label}
             </button>
           ))}
         </div>

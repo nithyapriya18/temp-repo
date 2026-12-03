@@ -1,5 +1,32 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { applyTheme, savedTheme, type Theme } from './api';
+import { isLang, LANGS, NEEDS_HUMAN_CHECK, translate, type Key, type Lang, type Vars } from './i18n';
+
+// The staff screens' language, kept on this phone (like the theme) and on <html lang> so screen readers and fonts follow it.
+let lang: Lang = (() => { try { const v = localStorage.getItem('rc-lang'); return isLang(v) ? v : 'en'; } catch { return 'en'; } })();
+document.documentElement.lang = lang;
+const listeners = new Set<() => void>();
+export function applyLang(l: Lang) {
+  lang = l;
+  document.documentElement.lang = l;
+  try { localStorage.setItem('rc-lang', l); } catch { /* private mode */ }
+  listeners.forEach((f) => f());
+}
+/** Re-renders on a language change and returns t(key, vars) for the current language. */
+export function useT() {
+  const l = useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f); }, () => lang);
+  return Object.assign((key: Key, vars?: Vars) => translate(l, key, vars), { lang: l });
+}
+
+export function LangSwitch() {
+  const t = useT();
+  return <>
+    <div className="choices" role="group" aria-label={t('language')}>
+      {LANGS.map((l) => <button key={l.id} className="choice" lang={l.id} aria-pressed={t.lang === l.id} onClick={() => applyLang(l.id)}>{l.name}</button>)}
+    </div>
+    {NEEDS_HUMAN_CHECK.includes(t.lang) && <p className="meta" style={{ margin: 0 }}>{t('draftNote')}</p>}
+  </>;
+}
 
 const PATHS: Record<string, string> = {
   today: 'M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
@@ -18,22 +45,23 @@ export function Icon({ name, size = 22 }: { name: string; size?: number }) {
 }
 
 export function ThemeSwitch() {
+  const t = useT();
   const [theme, setTheme] = useState<Theme>(savedTheme());
-  const pick = (t: Theme) => { applyTheme(t); setTheme(t); };
+  const pick = (th: Theme) => { applyTheme(th); setTheme(th); };
   return (
     <div className="choices" role="group" aria-label="Light or dark">
-      {(['light', 'dark', 'device'] as const).map((t) => (
-        <button key={t} className="choice" aria-pressed={theme === t} onClick={() => pick(t)}>{t === 'device' ? 'Match my phone' : t === 'light' ? 'Light' : 'Dark'}</button>
+      {(['light', 'dark', 'device'] as const).map((th) => (
+        <button key={th} className="choice" aria-pressed={theme === th} onClick={() => pick(th)}>{th === 'device' ? t('matchPhone') : t(th)}</button>
       ))}
     </div>
   );
 }
 
-export function Sheet({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
+export function Sheet({ title, children, onClose, closeLabel = 'Close' }: { title: string; children: React.ReactNode; onClose: () => void; closeLabel?: string }) {
   return (
     <div className="sheet" onClick={onClose}>
       <div className="sheet-in" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
-        <div className="row"><h2 className="grow">{title}</h2><button className="link" onClick={onClose}>Close</button></div>
+        <div className="row"><h2 className="grow">{title}</h2><button className="link" onClick={onClose}>{closeLabel}</button></div>
         {children}
       </div>
     </div>

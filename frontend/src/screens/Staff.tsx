@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Me } from '../App';
-import { api, ApiError, dayName, hours, LABEL, monthName, readLocation, rupees, short } from '../api';
-import { Icon, Sheet, ThemeSwitch } from '../ui';
+import { api, ApiError, hours, LABEL, readLocation, rupees, short } from '../api';
+import { dayNameIn, monthNameIn, monthOnlyIn, type Key } from '../i18n';
+import { Icon, LangSwitch, Sheet, ThemeSwitch, useT } from '../ui';
 import { StaffAdvances } from './Advances';
 import { StaffClaims } from './Claims';
 import { StaffLeaves } from './Leaves';
@@ -10,15 +11,20 @@ interface Today { date: string; now: string; shiftStart: string; shiftName?: str
   punches: Record<string, { time: string; distance: number | null; fixedByOwner?: boolean }>; next: 'In' | 'LunchOut' | 'LunchIn' | 'Out' | null; mark: string | null; markHalf?: boolean;
   holiday: string | null; nextHoliday: { date: string; name: string } | null }
 
-const STEP: Record<string, { title: string; button: string; done: string }> = {
-  In: { title: 'Punch in', button: 'Punch in', done: 'In' },
-  LunchOut: { title: 'Lunch break', button: 'Start lunch', done: 'Lunch from' },
-  LunchIn: { title: 'Back from lunch', button: 'I’m back', done: 'Back at' },
-  Out: { title: 'Punch out', button: 'Punch out', done: 'Out' },
+/** Each punch step's timeline title and button, as dictionary keys (the same words in every language). */
+const STEP: Record<string, { title: Key; button: Key }> = {
+  In: { title: 'punchIn', button: 'punchIn' },
+  LunchOut: { title: 'stepLunchOut', button: 'startLunch' },
+  LunchIn: { title: 'stepLunchIn', button: 'imBack' },
+  Out: { title: 'punchOut', button: 'punchOut' },
 };
-const REASONS = ['Bus or traffic', 'Doctor', 'Family', 'Rain'];
+// The reason the owner sees stays in English (it goes on their screen and the Excel); only the button text is translated.
+const REASONS: { value: string; key: Key }[] = [
+  { value: 'Bus or traffic', key: 'reasonBus' }, { value: 'Doctor', key: 'reasonDoctor' }, { value: 'Family', key: 'reasonFamily' }, { value: 'Rain', key: 'reasonRain' },
+];
 
 export function StaffHome({ me }: { me: Me }) {
+  const tr = useT();
   const [t, setT] = useState<Today | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -43,39 +49,42 @@ export function StaffHome({ me }: { me: Me }) {
     } finally { setBusy(false); }
   };
 
-  if (!t) return error ? <div className="error">{error}</div> : <p className="meta">Loading…</p>;
+  if (!t) return error ? <div className="error">{error}</div> : <p className="meta">{tr('loading')}</p>;
   const now = clock.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' });
   const inTime = t.punches.In?.time;
   const first = me.user!.name.split(' ')[0];
   // Half-day leave still leaves half a day to work, so the punch button stays.
   const halfLeave = t.mark === 'Leave' && Boolean(t.markHalf);
   const offToday = (t.mark === 'Leave' && !halfLeave) || t.mark === 'Off';
-  const lateLine = halfLeave ? 'Half day of leave today. Punch in for the half you work.'
-    : `${t.shiftName ? (/shift$/i.test(t.shiftName) ? t.shiftName : `${t.shiftName} shift`) : 'Shift'} ${!inTime && now > t.shiftStart ? 'started' : 'starts'} at ${short(t.shiftStart)}${t.shiftName && t.shiftEnd ? `, ends ${short(t.shiftEnd)}` : ''}`;
+  // The shift's own name is the owner's text, so it is shown as typed; English adds "shift" when the name doesn't say it.
+  const shift = !t.shiftName ? tr('shiftWord') : tr.lang === 'en' && !/shift$/i.test(t.shiftName) ? `${t.shiftName} shift` : t.shiftName;
+  const lateLine = halfLeave ? tr('halfLeave')
+    : tr(!inTime && now > t.shiftStart ? 'shiftStarted' : 'shiftStarts', { shift, time: short(t.shiftStart) }) + (t.shiftName && t.shiftEnd ? tr('shiftEnds', { time: short(t.shiftEnd) }) : '');
+  const reasonKey = REASONS.find((r) => r.value === reason);
 
   return <>
-    <div className="top"><div><div className="meta">{dayName(t.date)}</div><div className="meta">{t.businessName}</div></div></div>
+    <div className="top"><div><div className="meta">{dayNameIn(tr.lang, t.date)}</div><div className="meta">{t.businessName}</div></div></div>
     <div className="punch-wrap">
-      <div className="meta">Hello {first}</div>
+      <div className="meta">{tr('hello', { name: first })}</div>
       <div className="clock">{now}</div>
-      <div className="meta" style={{ fontSize: 15 }}>{offToday ? `You’re marked ${LABEL[t.mark!].toLowerCase()} today` : inTime ? `In since ${short(inTime)}` : t.holiday ? `Holiday today: ${t.holiday}. Working anyway? Punch in as usual.` : lateLine}</div>
+      <div className="meta" style={{ fontSize: 15 }}>{offToday ? tr(t.mark === 'Leave' ? 'onLeaveToday' : 'offToday') : inTime ? tr('inSince', { time: short(inTime) }) : t.holiday ? tr('holidayWorking', { name: t.holiday }) : lateLine}</div>
       {!offToday && (
         <div className="ring">
           <button className={`big${t.next ? '' : ' done'}`} disabled={busy || !t.next || !t.hasLocation} onClick={() => (t.next === 'In' ? punch() : setConfirm(true))}>
-            <b>{busy ? 'Checking…' : t.next ? STEP[t.next].button : 'Done for today'}</b>
-            <span style={{ fontSize: 14, opacity: .85 }}>{t.next ? (t.next === 'In' ? 'Hold your phone steady' : `${STEP[t.next].title}`) : `Out at ${short(t.punches.Out?.time)}`}</span>
+            <b>{busy ? tr('checking') : t.next ? tr(STEP[t.next].button) : tr('doneForToday')}</b>
+            <span style={{ fontSize: 14, opacity: .85 }}>{t.next ? (t.next === 'In' ? tr('holdSteady') : tr(STEP[t.next].title)) : tr('outAt', { time: short(t.punches.Out?.time) })}</span>
           </button>
         </div>
       )}
-      {!t.hasLocation && <div className="error">The owner hasn’t set the shop location yet, so punching is off. Ask them to open Settings.</div>}
+      {!t.hasLocation && <div className="error">{tr('noLocation')}</div>}
       {error && <div className="error" role="alert">{error}</div>}
-      <div className="place"><Icon name="pin" size={16} /><span>{inTime && t.punches.In.distance != null ? `Punched in ${t.punches.In.distance} m from the shop` : `Punch within ${t.radiusMeters} m of the shop`}</span></div>
-      <div className="meta">Location is checked only when you tap. It is never tracked after.</div>
-      {t.nextHoliday && <div className="row" style={{ gap: 8 }}><span className="pill s-Holiday">Next holiday</span><span className="meta">{t.nextHoliday.name}, {dayName(t.nextHoliday.date)}</span></div>}
+      <div className="place"><Icon name="pin" size={16} /><span>{inTime && t.punches.In.distance != null ? tr('punchedFrom', { m: t.punches.In.distance }) : tr('punchWithin', { m: t.radiusMeters })}</span></div>
+      <div className="meta">{tr('locationNote')}</div>
+      {t.nextHoliday && <div className="row" style={{ gap: 8 }}><span className="pill s-Holiday">{tr('nextHoliday')}</span><span className="meta">{t.nextHoliday.name}, {dayNameIn(tr.lang, t.nextHoliday.date)}</span></div>}
     </div>
 
     <div className="card stack" style={{ gap: 0 }}>
-      <div className="label" style={{ marginBottom: 12 }}>Your day</div>
+      <div className="label" style={{ marginBottom: 12 }}>{tr('yourDay')}</div>
       {(['In', 'LunchOut', 'LunchIn', 'Out'] as const).map((k, i, all) => {
         const done = t.punches[k];
         const isNow = t.next === k;
@@ -86,8 +95,8 @@ export function StaffHome({ me }: { me: Me }) {
               {i < all.length - 1 && <span className="tl-line" />}
             </div>
             <div className="grow row" style={{ paddingBottom: 14, alignItems: 'flex-start' }}>
-              <span className="grow" style={{ fontWeight: 600, color: done || isNow ? 'var(--ink)' : 'var(--muted)' }}>{STEP[k].title}</span>
-              <span className="num meta">{done ? `${short(done.time)}${done.fixedByOwner ? ' · set by owner' : ''}` : isNow ? 'Next' : ''}</span>
+              <span className="grow" style={{ fontWeight: 600, color: done || isNow ? 'var(--ink)' : 'var(--muted)' }}>{tr(STEP[k].title)}</span>
+              <span className="num meta">{done ? `${short(done.time)}${done.fixedByOwner ? ` · ${tr('setByOwner')}` : ''}` : isNow ? tr('nextStep') : ''}</span>
             </div>
           </div>
         );
@@ -95,19 +104,20 @@ export function StaffHome({ me }: { me: Me }) {
     </div>
 
     {confirm && t.next && (
-      <Sheet title={`${STEP[t.next].button} now?`} onClose={() => setConfirm(false)}>
-        <p className="meta" style={{ margin: 0 }}>This saves the time as {now}. You can’t undo it from your phone; the owner can correct it.</p>
-        <button className="btn" disabled={busy} onClick={async () => { setConfirm(false); await punch(); }}>{STEP[t.next].button}</button>
+      <Sheet title={tr('confirmTitle', { action: tr(STEP[t.next].button) })} onClose={() => setConfirm(false)} closeLabel={tr('close')}>
+        <p className="meta" style={{ margin: 0 }}>{tr('confirmBody', { time: now })}</p>
+        <button className="btn" disabled={busy} onClick={async () => { setConfirm(false); await punch(); }}>{tr(STEP[t.next].button)}</button>
       </Sheet>
     )}
 
     {askReason && (
-      <Sheet title="You’re late today" onClose={() => setAskReason(false)}>
-        <p className="meta" style={{ margin: 0 }}>Pick a reason so the owner knows. It shows next to your name.</p>
-        <div className="choices">{REASONS.map((r) => <button key={r} className="choice" aria-pressed={reason === r} onClick={() => setReason(r)}>{r}</button>)}</div>
-        <label className="field"><span>Or type it</span><input id="lateReason" value={REASONS.includes(reason) ? '' : reason} onChange={(e) => setReason(e.target.value)} maxLength={120} /></label>
+      <Sheet title={tr('lateTitle')} onClose={() => setAskReason(false)} closeLabel={tr('close')}>
+        <p className="meta" style={{ margin: 0 }}>{tr('lateBody')}</p>
+        <div className="choices">{REASONS.map((r) => <button key={r.value} className="choice" aria-pressed={reason === r.value} onClick={() => setReason(r.value)}>{tr(r.key)}</button>)}</div>
+        <label className="field"><span>{tr('orType')}</span><input id="lateReason" value={reasonKey ? '' : reason} onChange={(e) => setReason(e.target.value)} maxLength={120} /></label>
         {error && <div className="error">{error}</div>}
-        <button className="btn" disabled={busy || reason.replace(/\W/g, '').length < 3} onClick={() => punch(reason)}>{busy ? 'Checking…' : 'Punch in'}</button>
+        {/* Typed reasons in Hindi, Kannada or Tamil have no \w letters, so the length check counts letters of any script. */}
+        <button className="btn" disabled={busy || reason.replace(/[^\p{L}\p{M}\p{N}]/gu, '').length < 3} onClick={() => punch(reason)}>{busy ? tr('checking') : tr('punchIn')}</button>
       </Sheet>
     )}
   </>;
@@ -123,79 +133,84 @@ interface Slip { id: string; month: string; netMinor: number; unpaidDays: number
 
 /** One saved payslip, line by line, the same lines as its PDF. */
 function SlipSheet({ s, onClose }: { s: Slip; onClose: () => void }) {
+  const tr = useT();
   const b = s.breakdown;
-  const pdf = <a className="btn soft" href={`/api/me/payslips/${s.id}.pdf`} target="_blank" rel="noreferrer" style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}>Open payslip PDF</a>;
-  if (!b) return <Sheet title={monthName(s.month)} onClose={onClose}>{pdf}</Sheet>;
-  const rate = b.rateMinor == null ? '' : b.payType === 'Daily' ? `${rupees(b.rateMinor)} a day` : b.payType === 'Hourly' ? `${rupees(b.rateMinor)} an hour` : `${rupees(b.rateMinor)} a month`;
+  const month = monthNameIn(tr.lang, s.month);
+  const pdf = <a className="btn soft" href={`/api/me/payslips/${s.id}.pdf`} target="_blank" rel="noreferrer" style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}>{tr('openPdf')}</a>;
+  if (!b) return <Sheet title={month} onClose={onClose} closeLabel={tr('close')}>{pdf}</Sheet>;
+  const rate = b.rateMinor == null ? '' : tr(b.payType === 'Daily' ? 'rateDay' : b.payType === 'Hourly' ? 'rateHour' : 'rateMonth', { amount: rupees(b.rateMinor) });
   const lineRow = (label: string, amount: string, strong = false) => (
     <div className="row" style={{ justifyContent: 'space-between', fontWeight: strong ? 700 : 400 }}><span>{label}</span><span className="num">{amount}</span></div>);
   const employer = [b.employer.pfMinor ? `PF ${rupees(b.employer.pfMinor)}` : '', b.employer.esiMinor ? `ESI ${rupees(b.employer.esiMinor)}` : ''].filter(Boolean);
-  return <Sheet title={`Payslip · ${monthName(s.month)}`} onClose={onClose}>
+  return <Sheet title={tr('payslipTitle', { month })} onClose={onClose} closeLabel={tr('close')}>
     <p className="meta" style={{ margin: 0 }}>
-      {b.payType === 'Hourly' ? `${hours(b.workedMinutes)} paid` : `${b.paidDays} of ${b.workingDays} working days paid`}{rate ? ` · ${rate}` : ''}
+      {b.payType === 'Hourly' ? tr('hoursPaid', { hours: hours(b.workedMinutes) }) : tr('daysPaid', { paid: b.paidDays, working: b.workingDays })}{rate ? ` · ${rate}` : ''}
     </p>
+    {/* Line names (Basic, Advance, PF…) come from the saved payslip and match its PDF, so they stay as saved. */}
     <div className="stack" style={{ gap: 6 }} aria-label="Payslip lines">
       {b.lines.map((l) => <div key={l.label}>{lineRow(l.label, `${l.minus && l.amountMinor ? '− ' : ''}${rupees(l.amountMinor)}`)}</div>)}
     </div>
     <div className="stack" style={{ gap: 6, borderTop: '1px solid var(--line)', paddingTop: 8 }}>
-      {lineRow('Earned', rupees(b.earnedMinor))}
-      {lineRow('Taken off', b.deductionsMinor ? `− ${rupees(b.deductionsMinor)}` : rupees(0))}
-      {b.claimsMinor ? lineRow('Bills paid back', rupees(b.claimsMinor)) : null}
-      {lineRow('Net pay', rupees(b.netMinor), true)}
+      {lineRow(tr('earned'), rupees(b.earnedMinor))}
+      {lineRow(tr('takenOff'), b.deductionsMinor ? `− ${rupees(b.deductionsMinor)}` : rupees(0))}
+      {b.claimsMinor ? lineRow(tr('billsBack'), rupees(b.claimsMinor)) : null}
+      {lineRow(tr('netPay'), rupees(b.netMinor), true)}
     </div>
-    {employer.length ? <p className="meta" style={{ margin: 0 }}>The business also pays {employer.join(' and ')} for you, on top of this.</p> : null}
+    {employer.length ? <p className="meta" style={{ margin: 0 }}>{tr('employerPays', { list: employer.join(' + ') })}</p> : null}
     {pdf}
   </Sheet>;
 }
 
 export function StaffPay() {
+  const tr = useT();
   const [p, setP] = useState<Pay | null>(null);
   const [open, setOpen] = useState<Slip | null>(null);
   const [error, setError] = useState('');
   useEffect(() => { api<Pay>('/me/pay').then(setP).catch((e) => setError(e.message)); }, []);
   if (error) return <div className="error">{error}</div>;
-  if (!p) return <p className="meta">Loading…</p>;
+  if (!p) return <p className="meta">{tr('loading')}</p>;
   return <>
     <div className="band stack" style={{ gap: 4, marginTop: -16 }}>
       <div style={{ height: 12 }} />
-      <div style={{ fontSize: 13, opacity: .85 }}>Earned so far in {monthName(p.month).split(' ')[0]}</div>
+      <div style={{ fontSize: 13, opacity: .85 }}>{tr('earnedSoFar', { month: monthOnlyIn(tr.lang, p.month) })}</div>
       <div className="big-money">{rupees(p.earnedSoFarMinor)}</div>
-      <div style={{ fontSize: 13, opacity: .85 }}>{!p.monthlyMinor ? 'The owner hasn’t added your salary yet'
-        : p.payType === 'Daily' ? `at ${rupees(p.monthlyMinor)} a day worked`
-        : p.payType === 'Hourly' ? `${hours(p.workedMinutes ?? 0)} at ${rupees(p.monthlyMinor)} an hour`
-        : `of ${rupees(p.monthlyMinor)} a month`}</div>
-      {p.monthlyMinor && p.allowances?.length ? <div style={{ fontSize: 13, opacity: .85 }}>plus {p.allowances.map((a) => `${a.name} ${rupees(a.amountMinor)}`).join(', ')}</div> : null}
+      <div style={{ fontSize: 13, opacity: .85 }}>{!p.monthlyMinor ? tr('noSalary')
+        : p.payType === 'Daily' ? tr('perDay', { amount: rupees(p.monthlyMinor) })
+        : p.payType === 'Hourly' ? tr('perHour', { hours: hours(p.workedMinutes ?? 0), amount: rupees(p.monthlyMinor) })
+        : tr('perMonth', { amount: rupees(p.monthlyMinor) })}</div>
+      {p.monthlyMinor && p.allowances?.length ? <div style={{ fontSize: 13, opacity: .85 }}>{tr('plusList', { list: p.allowances.map((a) => `${a.name} ${rupees(a.amountMinor)}`).join(', ') })}</div> : null}
     </div>
     <div className="counts">
-      <div className="count s-Present"><b>{p.counts.present}</b><span>present</span></div>
-      <div className="count s-Late"><b>{p.counts.late}</b><span>late</span></div>
-      <div className="count s-Leave"><b>{p.counts.leave}</b><span>leave</span></div>
-      <div className="count s-Absent"><b>{p.counts.absent}</b><span>absent</span></div>
+      <div className="count s-Present"><b>{p.counts.present}</b><span>{tr('present')}</span></div>
+      <div className="count s-Late"><b>{p.counts.late}</b><span>{tr('late')}</span></div>
+      <div className="count s-Leave"><b>{p.counts.leave}</b><span>{tr('leave')}</span></div>
+      <div className="count s-Absent"><b>{p.counts.absent}</b><span>{tr('absent')}</span></div>
     </div>
     <div className="card stack">
-      <div className="label">{monthName(p.month)}</div>
+      <div className="label">{monthNameIn(tr.lang, p.month)}</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 5 }}>
         {p.days.map((d) => <div key={d.date} className={`s-${d.status}${d.half ? ' half' : ''}`} title={`${d.date}: ${d.half ? 'Half-day leave' : LABEL[d.status]}${d.overtimeMinutes ? `, overtime ${hours(d.overtimeMinutes)}` : ''}`} style={{ aspectRatio: '1', borderRadius: 8, display: 'grid', placeItems: 'center', fontSize: 12 }}>{Number(d.date.slice(8))}</div>)}
       </div>
-      {p.counts.halfDay ? <p className="meta" style={{ margin: 0 }}>{p.counts.halfDay === 1 ? '1 half day' : `${p.counts.halfDay} half days`} this month, each paid as half a day.</p> : null}
-      {p.overtime?.minutes ? <p className="meta" style={{ margin: 0 }}>Overtime this month: <b className="num">{hours(p.overtime.minutes)}</b>{p.overtime.payMinor ? `, ${rupees(p.overtime.payMinor)} on top of your salary.` : '. The owner records it; it isn’t paid extra.'}</p> : null}
+      {p.counts.halfDay ? <p className="meta" style={{ margin: 0 }}>{p.counts.halfDay === 1 ? tr('halfDayOne') : tr('halfDayMany', { n: p.counts.halfDay })}</p> : null}
+      {p.overtime?.minutes ? <p className="meta" style={{ margin: 0 }}>{tr('overtime')} <b className="num">{hours(p.overtime.minutes)}</b>{p.overtime.payMinor ? `, ${tr('otPaid', { amount: rupees(p.overtime.payMinor) })}` : `. ${tr('otUnpaid')}`}</p> : null}
     </div>
     <StaffLeaves />
     <StaffAdvances />
     <StaffClaims />
     <div className="stack">
-      <h2>Payslips</h2>
-      {p.payslips.length === 0 && <p className="meta" style={{ margin: 0 }}>Your payslips appear here once the owner sends them.</p>}
+      <h2>{tr('payslips')}</h2>
+      {p.payslips.length === 0 && <p className="meta" style={{ margin: 0 }}>{tr('noPayslips')}</p>}
       {p.payslips.map((s) => (
         <div key={s.id} className="card row">
-          <div className="grow"><div style={{ fontWeight: 600 }}>{monthName(s.month)}</div><div className="meta">{s.breakdown?.payType === 'Hourly' ? `${hours(s.breakdown.workedMinutes)} paid` : s.unpaidDays ? `${s.unpaidDays} unpaid day${s.unpaidDays === 1 ? '' : 's'}` : 'Full month'}</div></div>
+          <div className="grow"><div style={{ fontWeight: 600 }}>{monthNameIn(tr.lang, s.month)}</div><div className="meta">{s.breakdown?.payType === 'Hourly' ? tr('hoursPaid', { hours: hours(s.breakdown.workedMinutes) }) : s.unpaidDays ? (s.unpaidDays === 1 ? tr('unpaidOne') : tr('unpaidMany', { n: s.unpaidDays })) : tr('fullMonth')}</div></div>
           <span className="num" style={{ fontWeight: 700 }}>{rupees(s.netMinor)}</span>
-          <button className="btn small soft" onClick={() => setOpen(s)} aria-label={`See how ${monthName(s.month)} pay was worked out`}>Details</button>
+          <button className="btn small soft" onClick={() => setOpen(s)} aria-label={tr('detailsAria', { month: monthNameIn(tr.lang, s.month) })}>{tr('details')}</button>
         </div>
       ))}
     </div>
     {open && <SlipSheet s={open} onClose={() => setOpen(null)} />}
-    <div className="card stack"><h2>Look</h2><ThemeSwitch /></div>
-    <button className="link" onClick={async () => { await api('/auth/logout', {}); location.hash = ''; location.reload(); }}>Sign out</button>
+    <div className="card stack"><h2>{tr('language')}</h2><LangSwitch /></div>
+    <div className="card stack"><h2>{tr('look')}</h2><ThemeSwitch /></div>
+    <button className="link" onClick={async () => { await api('/auth/logout', {}); location.hash = ''; location.reload(); }}>{tr('signOut')}</button>
   </>;
 }

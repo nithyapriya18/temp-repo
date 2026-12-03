@@ -8,7 +8,7 @@ import { audit, prisma } from '../lib/db.js';
 import { holidayMap, upcomingHolidays } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, LeaveError, leaveView } from '../lib/leaves.js';
 import { claimListSelect, claimView, parsePhoto, sendPhoto } from '../lib/claims.js';
-import { addDays, addMinutes, allowanceList, asPayType, checkPlace, CLAIM_CATEGORIES, CLAIM_MAX_AGE_DAYS, claimProblem, isDayOff, isLate, leaveRangeProblem, nextMonth, rupees, timeNowIst, todayIst } from '../lib/rules.js';
+import { addDays, addMinutes, allowanceList, asPayType, checkPlace, CLAIM_CATEGORIES, CLAIM_MAX_AGE_DAYS, claimProblem, isDayOff, isLate, LATE_REASON_MIN, leaveRangeProblem, nextMonth, reasonLetters, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendPayslip } from '../lib/payslip.js';
 import { business, monthDays, payFor, shiftFor } from '../lib/service.js';
 import { isoDate } from '../lib/validate.js';
@@ -55,7 +55,7 @@ staff.post('/punch', async (req, res) => {
   // Late is against the person's own shift (an Evening shift starting 14:00 isn't late at 13:55).
   const late = body.data.kind === 'In' && !halfLeave && !dayOff
     && isLate(time, (await shiftFor(b, await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id }, select: { shiftId: true } }))).start, b.graceMinutes);
-  if (late && (body.data.lateReason ?? '').replace(/\W/g, '').length < 3) return res.status(422).json({ error: 'You’re late today. Pick or type a reason so the owner knows.', needReason: true });
+  if (late && reasonLetters(body.data.lateReason ?? '') < LATE_REASON_MIN) return res.status(422).json({ error: 'You’re late today. Pick or type a reason so the owner knows.', needReason: true });
   await prisma.punch.create({ data: { businessId: b.id, userId: req.user!.id, date, kind: body.data.kind, time, distanceMeters: place.distance,
     accuracyMeters: Math.round(body.data.accuracy), lateReason: late ? body.data.lateReason : null } });
   res.status(201).json({ ok: true, time, distance: place.distance, late });

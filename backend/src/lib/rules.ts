@@ -17,6 +17,9 @@ export const addMinutes = (hhmm: string, minutes: number) => {
 };
 
 export const isLate = (timeIn: string, shiftStart: string, graceMinutes: number) => timeIn > addMinutes(shiftStart, graceMinutes);
+/** A late reason needs 3 letters or digits in any script (Hindi, Kannada and Tamil letters and vowel signs count; spaces and dots don't). */
+export const LATE_REASON_MIN = 3;
+export const reasonLetters = (s: string) => s.replace(/[^\p{L}\p{M}\p{N}]/gu, '').length;
 
 // ---- Shifts ----
 /** The shift someone works: a named one, or the business's main shift (id null). */

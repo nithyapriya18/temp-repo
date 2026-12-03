@@ -173,7 +173,12 @@ describe('shifts, end to end', () => {
     const b = await call<{ needReason?: boolean }>(bilalJar, '/me/punch', punch);
     expect(b.status).toBe(422);
     expect(b.data.needReason).toBe(true);
-    expect((await call<{ late: boolean }>(bilalJar, '/me/punch', { ...punch, lateReason: 'Bus was late' })).data.late).toBe(true);
+    // Dots and spaces aren't a reason; a reason typed in Hindi is (it has no ASCII letters at all).
+    expect((await call<{ needReason?: boolean }>(bilalJar, '/me/punch', { ...punch, lateReason: ' . . ' })).data.needReason).toBe(true);
+    const hindi = await call<{ late: boolean }>(bilalJar, '/me/punch', { ...punch, lateReason: 'बस देर से आई' });
+    expect(hindi.status).toBe(201);
+    expect(hindi.data.late).toBe(true);
+    expect((await prisma.punch.findFirst({ where: { userId: bilal, kind: 'In', date: today } }))?.lateReason).toBe('बस देर से आई');
     const a = await call<{ late: boolean }>(ashaJar, '/me/punch', punch);
     expect(a.status).toBe(201);
     expect(a.data.late).toBe(false);
