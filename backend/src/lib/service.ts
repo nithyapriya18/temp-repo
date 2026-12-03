@@ -5,7 +5,7 @@ import { activeAdvancesByUser } from './advances.js';
 import { claimsForMonth } from './claims.js';
 import { holidayMap } from './holidays.js';
 import { defaultType, ensureLeaveTypes, leaveUsed } from './leaves.js';
-import { advanceDeductions, computePay, datesOfMonth, dayStatus, leaveLeft, todayIst, type DayStatus } from './rules.js';
+import { advanceDeductions, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, isDayOff, leaveLeft, todayIst, type DayStatus } from './rules.js';
 
 export async function business(id: string) {
   return prisma.business.findUniqueOrThrow({ where: { id } });
@@ -40,7 +40,7 @@ export async function monthDays(b: Business, users: User[], month: string) {
   const dates = datesOfMonth(month);
   const ids = users.map((u) => u.id);
   const [punches, marks, holidays] = await Promise.all([
-    prisma.punch.findMany({ where: { userId: { in: ids }, kind: 'In', date: { gte: dates[0], lte: dates.at(-1)! } } }),
+    prisma.punch.findMany({ where: { userId: { in: ids }, kind: { in: ['In', 'Out'] }, date: { gte: dates[0], lte: dates.at(-1)! } } }),
     prisma.dayMark.findMany({ where: { userId: { in: ids }, date: { gte: dates[0], lte: dates.at(-1)! } } }),
     holidayMap(b.id, dates[0], dates.at(-1)!),
   ]);
@@ -49,21 +49,31 @@ export async function monthDays(b: Business, users: User[], month: string) {
   for (const u of users) {
     out.set(u.id, dates.map((date) => {
       const mark = marks.find((m) => m.userId === u.id && m.date === date);
-      const status: DayStatus = u.joiningDate && date < u.joiningDate ? 'Off'
-        : dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: b.shiftStart, graceMinutes: b.graceMinutes,
-          timeIn: punches.find((p) => p.userId === u.id && p.date === date)?.time, mark: mark?.status, holiday: holidays.has(date) });
+      const timeIn = punches.find((p) => p.userId === u.id && p.date === date && p.kind === 'In')?.time;
+      const timeOut = punches.find((p) => p.userId === u.id && p.date === date && p.kind === 'Out')?.time;
+      const holiday = holidays.has(date);
+      const dayOff = isDayOff(date, b.weeklyOff, holiday);
+      const beforeJoining = Boolean(u.joiningDate && date < u.joiningDate);
+      const status: DayStatus = beforeJoining ? 'Off'
+        : dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: b.shiftStart, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status, holiday });
       const day: MonthDay = { date, status };
       if (status === 'Leave' && mark?.leaveTypeId) day.leaveTypeId = mark.leaveTypeId;
       if (status === 'Leave' && mark?.half) day.half = true;
-      if (holidays.has(date)) day.holiday = holidays.get(date);
+      if (holiday) day.holiday = holidays.get(date);
+      if (dayOff) day.dayOff = true;
+      const ot = beforeJoining ? 0 : dayOvertimeMinutes({ timeIn, timeOut, shiftMinutes: b.shiftMinutes, dayOff, mark: mark?.status });
+      if (ot) day.overtimeMinutes = ot;
       return day;
     }));
   }
   return out;
 }
 
-/** One day of a person's month. `holiday` is the holiday's name, when the business had one that day; `half` marks half-day leave. */
-export type MonthDay = { date: string; status: DayStatus; leaveTypeId?: string; half?: boolean; holiday?: string };
+/**
+ * One day of a person's month. `holiday` is the holiday's name, when the business had one that day; `half` marks
+ * half-day leave; `dayOff` is the weekly off or a holiday; `overtimeMinutes` is that day's overtime, if any.
+ */
+export type MonthDay = { date: string; status: DayStatus; leaveTypeId?: string; half?: boolean; holiday?: string; dayOff?: boolean; overtimeMinutes?: number };
 
 /** Paid leave left per type at the start of a month: each type's yearly allowance minus leave marked earlier that year. */
 async function leaveLeftAt(b: Business, userId: string, month: string) {
@@ -78,7 +88,8 @@ export async function payFor(b: Business, u: User, month: string, days: MonthDay
   const left = await leaveLeftAt(b, u.id, month);
   // A plain owner Leave mark counts against the default type, sharing its pool.
   const typed = days.map((d) => (d.status === 'Leave' && !d.leaveTypeId && left.defaultId ? { ...d, leaveTypeId: left.defaultId } : d));
-  return computePay({ monthlyMinor: u.monthlySalaryMinor ?? 0, month, days: typed, paidLeaveLeft: left.defaultLeft, leaveLeftByType: left.byType, joiningDate: u.joiningDate }, todayIst());
+  return computePay({ monthlyMinor: u.monthlySalaryMinor ?? 0, month, days: typed, paidLeaveLeft: left.defaultLeft, leaveLeftByType: left.byType, joiningDate: u.joiningDate,
+    overtimeRate: b.overtimeRate, shiftMinutes: b.shiftMinutes }, todayIst());
 }
 
 /** Salaries for a month: released payslips stay as they were; everyone else is worked out from attendance now. */
@@ -94,7 +105,7 @@ export async function salaries(b: Business, month: string) {
     const common = { userId: u.id, name: u.name, mobile: u.mobile, monthlyMinor: u.monthlySalaryMinor!, released: Boolean(slip), payslipId: slip?.id ?? null };
     if (slip) {
       rows.push({ ...common, grossMinor: slip.grossMinor, workingDays: slip.workingDays, paidDays: slip.paidDays, unpaidDays: slip.unpaidDays,
-        unpaidDeductionMinor: slip.unpaidDeductionMinor, professionalTaxMinor: slip.professionalTaxMinor, advanceDeductionMinor: slip.advanceDeductionMinor,
+        unpaidDeductionMinor: slip.unpaidDeductionMinor, overtimeMinutes: slip.overtimeMinutes, overtimeMinor: slip.overtimeMinor, professionalTaxMinor: slip.professionalTaxMinor, advanceDeductionMinor: slip.advanceDeductionMinor,
         advanceLines: [] as { advanceId: string; amountMinor: number }[], reimbursementMinor: slip.reimbursementMinor,
         claimLines: [] as { claimId: string; amountMinor: number }[], netMinor: slip.netMinor });
       continue;
@@ -105,7 +116,7 @@ export async function salaries(b: Business, month: string) {
     const claimLines = claims.get(u.id) ?? [];
     const reimbursementMinor = claimLines.reduce((s, c) => s + c.amountMinor, 0);
     rows.push({ ...common, grossMinor: pay.grossMinor, workingDays: pay.workingDays, paidDays: pay.paidDays, unpaidDays: pay.unpaidDays,
-      unpaidDeductionMinor: pay.unpaidDeductionMinor, professionalTaxMinor: pay.professionalTaxMinor, advanceDeductionMinor: adv.totalMinor,
+      unpaidDeductionMinor: pay.unpaidDeductionMinor, overtimeMinutes: pay.overtimeMinutes, overtimeMinor: pay.overtimeMinor, professionalTaxMinor: pay.professionalTaxMinor, advanceDeductionMinor: adv.totalMinor,
       advanceLines: adv.lines, reimbursementMinor, claimLines, netMinor: pay.netMinor - adv.totalMinor + reimbursementMinor });
   }
   return rows;

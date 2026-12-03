@@ -93,7 +93,10 @@ h2 { margin: 0; font: 700 18px/1.2 var(--display); }
 .mgrid { border-collapse: separate; border-spacing: 3px; font-size: 11px; }
 .mgrid th { font-weight: 500; color: var(--muted); }
 .mgrid td.n { white-space: nowrap; padding-right: 8px; font-size: 13px; position: sticky; left: 0; background: var(--card); }
-.mgrid td.d { width: 22px; height: 22px; border-radius: 6px; text-align: center; }
+.mgrid td.d { width: 22px; height: 22px; border-radius: 6px; text-align: center; vertical-align: middle; }
+/* Overtime on a day: a small ink dot in the cell, readable on every status colour in light and dark. */
+.ot-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--ink); vertical-align: middle; }
+.ot-dot.inline { margin-right: 2px; }
 
 /* Direction 4: money band */
 .band { background: var(--band); color: var(--on-band); border-radius: 0 0 28px 28px; margin: 0 calc(-1 * max(16px, env(safe-area-inset-left, 0px))); padding: 18px max(20px, env(safe-area-inset-left, 0px)) 22px; }

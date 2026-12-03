@@ -49,13 +49,17 @@ export interface DayInput {
   holiday?: boolean;
 }
 
+/** The calendar gives this date off: the weekly off or a business holiday. */
+export const isDayOff = (date: string, weeklyOff: number, holiday?: boolean) => Boolean(holiday) || weekday(date) === weeklyOff;
+
 /**
  * The owner's mark wins; otherwise the punch decides; otherwise the calendar does (a business holiday, then the
- * weekly off). Someone who punches in on a holiday shows as Present or Late, so holiday work stays visible.
+ * weekly off). Someone who punches in on a holiday or the weekly off shows as Present (never Late: there was no
+ * shift to be late for), so the extra work stays visible and counts as overtime.
  */
 export function dayStatus(d: DayInput): DayStatus {
   if (d.mark) return d.mark as DayStatus;
-  if (d.timeIn) return isLate(d.timeIn, d.shiftStart, d.graceMinutes) ? 'Late' : 'Present';
+  if (d.timeIn) return !isDayOff(d.date, d.weeklyOff, d.holiday) && isLate(d.timeIn, d.shiftStart, d.graceMinutes) ? 'Late' : 'Present';
   if (d.holiday) return 'Holiday';
   if (weekday(d.date) === d.weeklyOff) return 'Off';
   if (d.date < d.today) return 'Absent';
@@ -75,22 +79,26 @@ export interface PayInput {
    * Status of every day of the month, in order. Leave days may say which leave type they count against, and
    * `half` on a Leave day means half-day leave: half the day is leave, the other half was worked.
    */
-  days: { date: string; status: DayStatus; leaveTypeId?: string | null; half?: boolean }[];
+  days: { date: string; status: DayStatus; leaveTypeId?: string | null; half?: boolean; dayOff?: boolean; overtimeMinutes?: number }[];
   /** Paid leave days still left in the year before this month, for leave days with no (known) type. */
   paidLeaveLeft: number;
   /** Paid days still left per leave type before this month. An unpaid type has 0, so every day of it is unpaid. */
   leaveLeftByType?: Record<string, number>;
   joiningDate?: string | null;
+  /** Overtime pay as a multiple of the normal hourly rate (0 = overtime is recorded but not paid). */
+  overtimeRate?: number;
+  /** Shift length in minutes (In to Out, lunch included): the hourly rate is a day's pay over this. */
+  shiftMinutes?: number;
 }
 
 /**
  * Salary for the month. Working days are every day except the weekly off and business holidays (both are paid
- * days off, so a holiday never lowers pay). A day counts as paid when the person
- * was present, late, on paid leave, or it is still to come (for "earned so far", use upTo). Absent days and leave
- * beyond the yearly allowance are unpaid.
+ * days off, so a holiday never lowers pay). Work on a day off is overtime, not an extra working day. A day counts
+ * as paid when the person was present, late, on paid leave, or it is still to come (for "earned so far", use upTo).
+ * Absent days and leave beyond the yearly allowance are unpaid. Overtime is paid on top at the business's rate.
  */
 export function computePay(input: PayInput, upTo?: string) {
-  const working = input.days.filter((d) => d.status !== 'Off' && d.status !== 'Holiday');
+  const working = input.days.filter((d) => d.status !== 'Off' && d.status !== 'Holiday' && !(d.dayOff && (d.status === 'Present' || d.status === 'Late')));
   const counted = working.filter((d) => !input.joiningDate || d.date >= input.joiningDate);
   const pools: Record<string, number> = { ...(input.leaveLeftByType ?? {}) };
   let defaultLeft = input.paidLeaveLeft;
@@ -117,7 +125,12 @@ export function computePay(input: PayInput, upTo?: string) {
   const total = working.length || 1;
   const grossMinor = Math.round((input.monthlyMinor * counted.length) / total);
   const unpaidDeductionMinor = Math.round((input.monthlyMinor * unpaid) / total);
-  const pt = professionalTaxMinor(grossMinor, input.month);
+  const overtimeMinutes = input.days
+    .filter((d) => !input.joiningDate || d.date >= input.joiningDate)
+    .reduce((s, d) => s + (d.overtimeMinutes ?? 0), 0);
+  const overtimeMinor = overtimePayMinor(input.monthlyMinor, working.length, input.shiftMinutes ?? DEFAULT_SHIFT_MINUTES, overtimeMinutes, input.overtimeRate ?? 0);
+  // Overtime is wages, so it counts towards the professional tax slab.
+  const pt = professionalTaxMinor(grossMinor + overtimeMinor, input.month);
   return {
     grossMinor,
     workingDays: counted.length,
@@ -125,10 +138,57 @@ export function computePay(input: PayInput, upTo?: string) {
     unpaidDays: unpaid,
     leaveUsed,
     unpaidDeductionMinor,
+    overtimeMinutes,
+    overtimeMinor,
     professionalTaxMinor: pt,
-    netMinor: Math.max(grossMinor - unpaidDeductionMinor - pt, 0),
-    earnedSoFarMinor: Math.round((input.monthlyMinor * paidSoFar) / total),
+    netMinor: Math.max(grossMinor + overtimeMinor - unpaidDeductionMinor - pt, 0),
+    earnedSoFarMinor: Math.round((input.monthlyMinor * paidSoFar) / total) + overtimeMinor,
   };
+}
+
+// ---- Overtime -----------------------------------------------------------------------------------------------
+// Time past the shift length on a working day, and all time worked on the weekly off or a holiday. The shift
+// length runs from In to Out with lunch included, so people who never punch lunch don't get phantom overtime.
+
+export const DEFAULT_SHIFT_MINUTES = 9 * 60;
+/** What the owner can pick: record only, normal rate, time and a half, double. */
+export const OVERTIME_RATES = [0, 1, 1.5, 2] as const;
+/** Less than this over the shift isn't overtime (packing up, a chat at the door). */
+export const OVERTIME_MIN_MINUTES = 30;
+/** Overtime counts in whole steps of this many minutes. */
+export const OVERTIME_STEP_MINUTES = 15;
+
+export const minutesOf = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
+
+/** Minutes from In to Out (lunch included); 0 without both punches or if Out isn't after In. */
+export function shiftWorkedMinutes(timeIn?: string | null, timeOut?: string | null): number {
+  if (!timeIn || !timeOut) return 0;
+  return Math.max(0, minutesOf(timeOut) - minutesOf(timeIn));
+}
+
+/**
+ * One day's overtime. On a working day: the time past the shift length. On the weekly off or a holiday (or a day
+ * the owner marked Off): all of it. Counted in whole 15 minutes, and only from 30 minutes. A day marked Half day,
+ * Leave or Absent has none (the shift wasn't worked in full).
+ */
+export function dayOvertimeMinutes(d: { timeIn?: string | null; timeOut?: string | null; shiftMinutes: number; dayOff: boolean; mark?: string | null }): number {
+  if (d.mark === 'HalfDay' || d.mark === 'Leave' || d.mark === 'Absent') return 0;
+  const worked = shiftWorkedMinutes(d.timeIn, d.timeOut);
+  const extra = d.dayOff || d.mark === 'Off' ? worked : worked - d.shiftMinutes;
+  if (extra < OVERTIME_MIN_MINUTES) return 0;
+  return Math.floor(extra / OVERTIME_STEP_MINUTES) * OVERTIME_STEP_MINUTES;
+}
+
+/** Overtime pay: the hourly rate (a month's pay over its working days and the shift length) × hours × rate. */
+export function overtimePayMinor(monthlyMinor: number, workingDays: number, shiftMinutes: number, minutes: number, rate: number): number {
+  if (!minutes || !rate || !workingDays || !shiftMinutes) return 0;
+  return Math.round((monthlyMinor * minutes * rate) / (workingDays * shiftMinutes));
+}
+
+/** 195 -> "3h 15m", 60 -> "1h", 45 -> "45m". */
+export function hoursText(minutes: number): string {
+  const h = Math.floor(minutes / 60), m = minutes % 60;
+  return [h ? `${h}h` : '', m ? `${m}m` : ''].filter(Boolean).join(' ') || '0h';
 }
 
 // ---- Advances and loans -------------------------------------------------------------------------------------

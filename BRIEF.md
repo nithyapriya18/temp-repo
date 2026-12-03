@@ -77,6 +77,13 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   is half paid. On a half-day leave day staff can still punch in, and coming in after the shift start isn't "late".
   Month grid, staff calendar, salary row ("23.5 days paid"), payslip PDF and Excel all show the 0.5s. Locked once the
   payslip is saved. Demo: Arjun has a half day last month, Meena a half-day Casual leave. 152 tests.
+- 3 Dec (night build, round 14): overtime. Settings has "Shift length (hours)" (In to Out, lunch included; default
+  9) and "Overtime pay" (record only, which is the default, or 1×, 1.5× or 2× the hourly rate). Overtime starts when someone stays 30 minutes or more past the
+  shift, and counts in 15-minute steps. All work on the weekly off or a holiday is overtime. That work no longer counts as an extra working day, and a
+  punch on those days is never "late" (no late reason asked). A Half day, Leave or Absent mark has no overtime. Hourly rate = monthly ÷ working
+  days ÷ shift hours. Overtime pay is added on top and counts towards the professional tax slab. Month grid: a dot on each overtime day plus an
+  OT column. Salary row "OT 3h +₹450". Staff My pay shows overtime this month. Payslip PDF, Excel and WhatsApp include it, and it's fixed
+  once the payslip is saved. Demo: 1.5×, Faisal stays late, Kiran worked a Sunday. 170 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

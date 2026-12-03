@@ -7,7 +7,7 @@ import { audit, prisma } from '../lib/db.js';
 import { holidayMap, upcomingHolidays } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, LeaveError, leaveView } from '../lib/leaves.js';
 import { claimListSelect, claimView, parsePhoto, sendPhoto } from '../lib/claims.js';
-import { addDays, checkPlace, CLAIM_CATEGORIES, CLAIM_MAX_AGE_DAYS, claimProblem, isLate, leaveRangeProblem, nextMonth, rupees, timeNowIst, todayIst } from '../lib/rules.js';
+import { addDays, checkPlace, CLAIM_CATEGORIES, CLAIM_MAX_AGE_DAYS, claimProblem, isDayOff, isLate, leaveRangeProblem, nextMonth, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendPayslip } from '../lib/payslip.js';
 import { business, monthDays, payFor } from '../lib/service.js';
 import { isoDate } from '../lib/validate.js';
@@ -48,7 +48,9 @@ staff.post('/punch', async (req, res) => {
   if (place.result === 'outside') return res.status(422).json({ error: `You’re ${place.distance} m from the shop. You can punch within ${b.radiusMeters} m.`, distance: place.distance });
   // On a half-day leave day, coming in after the shift start is the plan, not lateness.
   const halfLeave = body.data.kind === 'In' && Boolean((await prisma.dayMark.findUnique({ where: { userId_date: { userId: req.user!.id, date } } }))?.half);
-  const late = body.data.kind === 'In' && !halfLeave && isLate(time, b.shiftStart, b.graceMinutes);
+  // On the weekly off or a holiday there's no shift to be late for: the work is overtime.
+  const dayOff = body.data.kind === 'In' && isDayOff(date, b.weeklyOff, (await holidayMap(b.id, date, date)).has(date));
+  const late = body.data.kind === 'In' && !halfLeave && !dayOff && isLate(time, b.shiftStart, b.graceMinutes);
   if (late && (body.data.lateReason ?? '').replace(/\W/g, '').length < 3) return res.status(422).json({ error: 'You’re late today. Pick or type a reason so the owner knows.', needReason: true });
   await prisma.punch.create({ data: { businessId: b.id, userId: req.user!.id, date, kind: body.data.kind, time, distanceMeters: place.distance,
     accuracyMeters: Math.round(body.data.accuracy), lateReason: late ? body.data.lateReason : null } });
@@ -63,6 +65,7 @@ staff.get('/pay', async (req, res) => {
   const pay = me.monthlySalaryMinor ? await payFor(b, me, month, days) : null;
   const slips = await prisma.payslip.findMany({ where: { userId: me.id, status: 'Released' }, orderBy: { month: 'desc' }, take: 12 });
   res.json({ month, monthlyMinor: me.monthlySalaryMinor, earnedSoFarMinor: pay?.earnedSoFarMinor ?? 0, days,
+    overtime: { minutes: days.reduce((s, d) => s + (d.overtimeMinutes ?? 0), 0), payMinor: pay?.overtimeMinor ?? 0, rate: b.overtimeRate },
     counts: { present: days.filter((d) => d.status === 'Present').length, late: days.filter((d) => d.status === 'Late').length, halfDay: days.filter((d) => d.status === 'HalfDay').length,
       leave: days.filter((d) => d.status === 'Leave').reduce((s, d) => s + (d.half ? 0.5 : 1), 0), absent: days.filter((d) => d.status === 'Absent').length },
     payslips: slips.map((s) => ({ id: s.id, month: s.month, netMinor: s.netMinor, unpaidDays: s.unpaidDays })) });

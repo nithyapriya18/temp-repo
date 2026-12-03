@@ -243,6 +243,12 @@ describe('leaves, end to end', () => {
     expect(prevRows.find((r) => r.name === 'Kiran Desai')!.reimbursementMinor).toBe(45_000);
     // Arjun's half day shows as half a day on the salary row (whatever else the random demo days gave him).
     expect(prevRows.find((r) => r.name === 'Arjun Gowda')!.unpaidDays % 1).toBe(0.5);
+    // Overtime: paid at 1.5×. Kiran's Sunday is 4 hours of it at least; Faisal stays late; Sunita leaves on time.
+    const kiran = prevRows.find((r) => r.name === 'Kiran Desai')!;
+    expect(kiran.overtimeMinutes).toBeGreaterThanOrEqual(240);
+    expect(kiran.overtimeMinor).toBeGreaterThan(0);
+    expect(prevRows.find((r) => r.name === 'Faisal Khan')!.overtimeMinutes).toBeGreaterThan(0);
+    expect(prevRows.find((r) => r.name === 'Sunita Rao')!.overtimeMinutes).toBe(0);
     // Billing: one Roll Call invoice for last month (all 8 staff tracked, ₹49 each), waiting to be marked as paid.
     const invoices = await prisma.invoice.findMany({ where: { businessId: b.id } });
     expect(invoices).toHaveLength(1);

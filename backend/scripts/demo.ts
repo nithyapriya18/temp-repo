@@ -28,8 +28,17 @@ for (const [name, designation, salary] of people) {
     if (r === 1) { await prisma.dayMark.create({ data: { businessId: b.id, userId: u.id, date, status: 'Leave', byUserId: u.id } }); continue; }
     const time = r === 2 ? '10:05' : `09:${String(15 + (r % 14)).padStart(2, '0')}`;
     await prisma.punch.create({ data: { businessId: b.id, userId: u.id, date, kind: 'In', time, distanceMeters: 20 + r, accuracyMeters: 15, lateReason: r === 2 ? 'Bus late' : null } });
+    // Out at the end of the day. The tailor stays late on busy days (overtime); everyone else leaves on time.
+    const late = name === 'Faisal Khan' && r % 4 === 0;
+    await prisma.punch.create({ data: { businessId: b.id, userId: u.id, date, kind: 'Out', time: late ? '20:45' : `18:${String(35 + (r % 10)).padStart(2, '0')}`, distanceMeters: 18 + r, accuracyMeters: 15 } });
   }
 }
+// Overtime: paid at time and a half here. Kiran also worked four hours on a Sunday last month (all of it overtime).
+await prisma.business.update({ where: { id: b.id }, data: { overtimeRate: 1.5 } });
+const kiran0 = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: 'Kiran Desai' } });
+const prevSunday = datesOfMonth(prev.toISOString().slice(0, 7)).find((d) => weekday(d) === 0)!;
+await prisma.punch.createMany({ data: [{ businessId: b.id, userId: kiran0.id, date: prevSunday, kind: 'In', time: '10:00', distanceMeters: 25, accuracyMeters: 15 },
+  { businessId: b.id, userId: kiran0.id, date: prevSunday, kind: 'Out', time: '14:00', distanceMeters: 25, accuracyMeters: 15 }] });
 // Advances: one given last month and being repaid, one a staff member has asked for and is waiting on the owner.
 const owner = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, role: 'Owner' } });
 const ravi = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: 'Ravi Kumar' } });

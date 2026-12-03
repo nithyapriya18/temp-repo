@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Me } from '../App';
-import { api, dayName, LABEL, monthName, readLocation, rupees, short } from '../api';
+import { api, dayName, hours, LABEL, monthName, OT_RATES, readLocation, rupees, short } from '../api';
 import { copy, Icon, Sheet, ThemeSwitch } from '../ui';
 import { OwnerAdvances } from './Advances';
 import { OwnerBilling } from './Billing';
@@ -102,7 +102,7 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
 
 export function OwnerMonth() {
   const [month, setMonth] = useState<string | null>(null);
-  const { data, error } = useLoad<{ month: string; people: { id: string; name: string; days: { date: string; status: Status; half?: boolean; holiday?: string }[] }[] }>(`/owner/month${month ? `?month=${month}` : ''}`);
+  const { data, error } = useLoad<{ month: string; people: { id: string; name: string; days: { date: string; status: Status; half?: boolean; holiday?: string; overtimeMinutes?: number }[] }[] }>(`/owner/month${month ? `?month=${month}` : ''}`);
   if (error) return <div className="error">{error}</div>;
   if (!data) return <p className="meta">Loading…</p>;
   const days = data.people[0]?.days ?? [];
@@ -118,18 +118,21 @@ export function OwnerMonth() {
     <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
       {(['Present', 'Late', 'HalfDay', 'Leave', 'Absent', 'Off', 'Holiday'] as const).map((s) => <span key={s} className={`pill s-${s}`}>{LABEL[s]}</span>)}
       <span className="pill s-Leave half">Half-day leave</span>
+      <span className="pill s-Off"><span className="ot-dot inline" aria-hidden="true" /> Overtime</span>
     </div>
     {holidays.length > 0 && <p className="meta" style={{ margin: 0 }}>Holidays: {holidays.map(([d, n]) => `${Number(d.slice(8))} ${n}`).join(' · ')}</p>}
     <div className="card grid-wrap" style={{ padding: 10 }}>
       <table className="mgrid">
-        <thead><tr><th />{days.map((d) => <th key={d.date}>{Number(d.date.slice(8))}</th>)}<th>Days</th></tr></thead>
+        <thead><tr><th />{days.map((d) => <th key={d.date}>{Number(d.date.slice(8))}</th>)}<th>Days</th><th>OT</th></tr></thead>
         <tbody>
           {data.people.map((p) => (
             <tr key={p.id}>
               <td className="n">{p.name.split(' ')[0]}</td>
-              {p.days.map((d) => <td key={d.date} className={`d s-${d.status === 'NotYet' ? 'Off' : d.status}${d.half ? ' half' : ''}`} title={`${p.name}, ${d.date}: ${d.half ? 'Half-day leave' : LABEL[d.status]}${d.holiday ? ` (${d.holiday})` : ''}`} />)}
+              {p.days.map((d) => <td key={d.date} className={`d s-${d.status === 'NotYet' ? 'Off' : d.status}${d.half ? ' half' : ''}`} title={`${p.name}, ${d.date}: ${d.half ? 'Half-day leave' : LABEL[d.status]}${d.holiday ? ` (${d.holiday})` : ''}${d.overtimeMinutes ? `, overtime ${hours(d.overtimeMinutes)}` : ''}`}>{d.overtimeMinutes ? <span className="ot-dot" aria-hidden="true" /> : null}</td>)}
               {/* Days worked: a half day, or the worked half of half-day leave, counts as half. */}
               <td className="num" style={{ paddingLeft: 6 }}>{p.days.reduce((s, d) => s + (d.status === 'Present' || d.status === 'Late' ? 1 : d.status === 'HalfDay' || d.half ? 0.5 : 0), 0)}</td>
+              {/* Overtime hours this month, from In/Out punches past the shift and work on days off. */}
+              <td className="num meta" style={{ paddingLeft: 6, whiteSpace: 'nowrap' }}>{(() => { const m = p.days.reduce((s, d) => s + (d.overtimeMinutes ?? 0), 0); return m ? hours(m) : '—'; })()}</td>
             </tr>
           ))}
         </tbody>
@@ -139,7 +142,7 @@ export function OwnerMonth() {
   </>;
 }
 
-interface SalaryRow { userId: string; name: string; mobile: string; monthlyMinor: number; released: boolean; payslipId: string | null; netMinor: number; paidDays: number; unpaidDays: number; unpaidDeductionMinor: number; professionalTaxMinor: number; advanceDeductionMinor: number; reimbursementMinor: number }
+interface SalaryRow { userId: string; name: string; mobile: string; monthlyMinor: number; released: boolean; payslipId: string | null; netMinor: number; paidDays: number; unpaidDays: number; unpaidDeductionMinor: number; professionalTaxMinor: number; advanceDeductionMinor: number; reimbursementMinor: number; overtimeMinutes: number; overtimeMinor: number }
 
 export function OwnerSalaries() {
   const [month, setMonth] = useState<string | null>(null);
@@ -153,7 +156,7 @@ export function OwnerSalaries() {
     setErr(''); setMsg('');
     try { const r = await api<{ released: number }>('/owner/salaries/release', { month: data.month, userIds: ids }); setMsg(`${r.released} payslip${r.released === 1 ? '' : 's'} saved. Staff can see them under My pay.`); load(); } catch (e) { setErr((e as Error).message); }
   };
-  const waText = (r: SalaryRow) => encodeURIComponent(`Hello ${r.name.split(' ')[0]}, your ${monthName(data.month)} salary from ${data.businessName} is ${rupees(r.netMinor)} (${r.paidDays} paid days${r.unpaidDays ? `, ${r.unpaidDays} unpaid` : ''}${r.reimbursementMinor ? `, including ${rupees(r.reimbursementMinor)} for bills you paid` : ''}). Your payslip is in Roll Call under My pay.`);
+  const waText = (r: SalaryRow) => encodeURIComponent(`Hello ${r.name.split(' ')[0]}, your ${monthName(data.month)} salary from ${data.businessName} is ${rupees(r.netMinor)} (${r.paidDays} paid days${r.unpaidDays ? `, ${r.unpaidDays} unpaid` : ''}${r.overtimeMinor ? `, including ${rupees(r.overtimeMinor)} for ${hours(r.overtimeMinutes)} overtime` : ''}${r.reimbursementMinor ? `, including ${rupees(r.reimbursementMinor)} for bills you paid` : ''}). Your payslip is in Roll Call under My pay.`);
   const pending = data.rows.filter((r) => !r.released);
   return <>
     <div className="band stack" style={{ gap: 6, marginTop: -16 }}>
@@ -173,7 +176,7 @@ export function OwnerSalaries() {
       <div key={r.userId} className="card row" style={{ padding: 12 }}>
         <div className="grow">
           <div style={{ fontWeight: 600 }}>{r.name}</div>
-          <div className="meta">{r.paidDays} days paid{r.unpaidDays ? <> · <span style={{ whiteSpace: 'nowrap' }}>{r.unpaidDays} unpaid (−{rupees(r.unpaidDeductionMinor)})</span></> : null}{r.professionalTaxMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PT −{rupees(r.professionalTaxMinor)}</span></> : null}{r.advanceDeductionMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Advance −{rupees(r.advanceDeductionMinor)}</span></> : null}{r.reimbursementMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Bills +{rupees(r.reimbursementMinor)}</span></> : null}</div>
+          <div className="meta">{r.paidDays} days paid{r.unpaidDays ? <> · <span style={{ whiteSpace: 'nowrap' }}>{r.unpaidDays} unpaid (−{rupees(r.unpaidDeductionMinor)})</span></> : null}{r.overtimeMinutes ? <> · <span style={{ whiteSpace: 'nowrap' }}>OT {hours(r.overtimeMinutes)}{r.overtimeMinor ? ` +${rupees(r.overtimeMinor)}` : ' (not paid)'}</span></> : null}{r.professionalTaxMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PT −{rupees(r.professionalTaxMinor)}</span></> : null}{r.advanceDeductionMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Advance −{rupees(r.advanceDeductionMinor)}</span></> : null}{r.reimbursementMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Bills +{rupees(r.reimbursementMinor)}</span></> : null}</div>
         </div>
         <div style={{ textAlign: 'right' }}>
           <div className="num" style={{ fontWeight: 700 }}>{rupees(r.netMinor)}</div>
@@ -259,14 +262,16 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 
 export function OwnerSettings({ me, onSaved }: { me: Me; onSaved: () => void }) {
   const b = me.business!;
-  const [f, setF] = useState({ name: b.name, shiftStart: b.shiftStart, graceMinutes: String(b.graceMinutes), weeklyOff: String(b.weeklyOff), radiusMeters: String(b.radiusMeters) });
+  const [f, setF] = useState({ name: b.name, shiftStart: b.shiftStart, graceMinutes: String(b.graceMinutes), weeklyOff: String(b.weeklyOff), radiusMeters: String(b.radiusMeters),
+    shiftHours: String((b.shiftMinutes ?? 540) / 60), overtimeRate: String(b.overtimeRate ?? 0) });
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setMsg(''); setError('');
-    try { await api('/owner/business', { name: f.name, shiftStart: f.shiftStart, graceMinutes: Number(f.graceMinutes), weeklyOff: Number(f.weeklyOff), radiusMeters: Number(f.radiusMeters) }, 'PATCH'); setMsg('Saved.'); onSaved(); } catch (err) { setError((err as Error).message); }
+    try { await api('/owner/business', { name: f.name, shiftStart: f.shiftStart, graceMinutes: Number(f.graceMinutes), weeklyOff: Number(f.weeklyOff), radiusMeters: Number(f.radiusMeters),
+      shiftMinutes: Math.round(Number(f.shiftHours) * 4) * 15, overtimeRate: Number(f.overtimeRate) }, 'PATCH'); setMsg('Saved.'); onSaved(); } catch (err) { setError((err as Error).message); }
   };
   const setHere = async () => {
     setBusy(true); setMsg(''); setError('');
@@ -297,6 +302,11 @@ export function OwnerSettings({ me, onSaved }: { me: Me; onSaved: () => void }) 
         <label className="field grow"><span>Weekly off</span><select id="weeklyOff" value={f.weeklyOff} onChange={set('weeklyOff')}>{DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}</select></label>
         <label className="field grow"><span>Punch within (metres)</span><input id="radius" inputMode="numeric" value={f.radiusMeters} onChange={set('radiusMeters')} /></label>
       </div>
+      <div className="row">
+        <label className="field grow"><span>Shift length (hours)</span><input id="shiftHours" inputMode="decimal" value={f.shiftHours} onChange={set('shiftHours')} placeholder="9" /></label>
+        <label className="field grow"><span>Overtime pay</span><select id="overtimeRate" value={f.overtimeRate} onChange={set('overtimeRate')}>{OT_RATES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</select></label>
+      </div>
+      <p className="meta" style={{ margin: 0 }}>Shift length is In to Out, lunch included. Staying 30 minutes or more past it is overtime, counted in 15-minute steps. Any work on the weekly off or a holiday is all overtime. Saved payslips don’t change.</p>
       <button className="btn">Save</button>
     </form>
     <LeaveTypesCard />

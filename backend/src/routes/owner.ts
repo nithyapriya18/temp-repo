@@ -12,7 +12,7 @@ import { sendInvoice } from '../lib/invoice.js';
 import { claimListSelect, claimView, payMonthFor, sendPhoto } from '../lib/claims.js';
 import { holidayMap, savedMonths } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveView, overBalance, writeLeaveMarks } from '../lib/leaves.js';
-import { addMinutes, leaveRangeProblem, MARKS, nationalHolidays, nextMonth, normaliseMobile, rupees, timeNowIst, todayIst } from '../lib/rules.js';
+import { addMinutes, hoursText, leaveRangeProblem, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { business, dayBoard, monthDays, salaries } from '../lib/service.js';
 import { isoDate, isoMonth } from '../lib/validate.js';
 
@@ -161,7 +161,7 @@ owner.post('/salaries/release', async (req, res) => {
   let done = 0;
   for (const r of rows) {
     const data = { grossMinor: r.grossMinor, workingDays: r.workingDays, paidDays: r.paidDays, unpaidDays: r.unpaidDays, unpaidDeductionMinor: r.unpaidDeductionMinor,
-      professionalTaxMinor: r.professionalTaxMinor, advanceDeductionMinor: r.advanceDeductionMinor, reimbursementMinor: r.reimbursementMinor, netMinor: r.netMinor, status: 'Released', releasedAt: new Date() };
+      overtimeMinutes: r.overtimeMinutes, overtimeMinor: r.overtimeMinor, professionalTaxMinor: r.professionalTaxMinor, advanceDeductionMinor: r.advanceDeductionMinor, reimbursementMinor: r.reimbursementMinor, netMinor: r.netMinor, status: 'Released', releasedAt: new Date() };
     // The payslip, the advance repayments it takes and the claims it pays back are saved together, or not at all.
     try { await prisma.$transaction(async (tx) => {
       const slip = await tx.payslip.upsert({ where: { userId_month: { userId: r.userId, month } }, create: { ...data, businessId: b.id, userId: r.userId, month }, update: data });
@@ -180,7 +180,7 @@ owner.post('/salaries/release', async (req, res) => {
       throw e;
     }
     done++;
-    await audit(b.id, req.user!.id, 'payslip.release', `${r.name} ${month} ${rupees(r.netMinor)}${r.advanceDeductionMinor ? ` (advance ${rupees(r.advanceDeductionMinor)})` : ''}${r.reimbursementMinor ? ` (claims ${rupees(r.reimbursementMinor)})` : ''}`);
+    await audit(b.id, req.user!.id, 'payslip.release', `${r.name} ${month} ${rupees(r.netMinor)}${r.advanceDeductionMinor ? ` (advance ${rupees(r.advanceDeductionMinor)})` : ''}${r.reimbursementMinor ? ` (claims ${rupees(r.reimbursementMinor)})` : ''}${r.overtimeMinutes ? ` (overtime ${hoursText(r.overtimeMinutes)}${r.overtimeMinor ? ` ${rupees(r.overtimeMinor)}` : ''})` : ''}`);
   }
   res.json({ ok: true, released: done });
 });
@@ -490,7 +490,9 @@ owner.get('/billing/invoices/:id.pdf', async (req, res) => {
 owner.patch('/business', async (req, res) => {
   const body = z.object({ name: z.string().trim().min(2).max(80).optional(), latitude: z.number().min(-90).max(90).optional(), longitude: z.number().min(-180).max(180).optional(),
     radiusMeters: z.number().int().min(30).max(1000).optional(), shiftStart: z.string().regex(/^\d{2}:\d{2}$/).optional(), graceMinutes: z.number().int().min(0).max(120).optional(),
-    weeklyOff: z.number().int().min(0).max(6).optional(), paidLeavePerYear: z.number().int().min(0).max(60).optional() }).safeParse(req.body);
+    weeklyOff: z.number().int().min(0).max(6).optional(), paidLeavePerYear: z.number().int().min(0).max(60).optional(),
+    shiftMinutes: z.number().int().min(4 * 60, 'A shift is at least 4 hours.').max(16 * 60, 'A shift is at most 16 hours.').refine((m) => m % 15 === 0, 'Shift length goes in steps of 15 minutes.').optional(),
+    overtimeRate: z.number().refine((r) => (OVERTIME_RATES as readonly number[]).includes(r), 'Pick how overtime is paid: not paid, 1×, 1.5× or 2×.').optional() }).safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: body.error.issues[0].message });
   await prisma.business.update({ where: { id: req.user!.businessId }, data: body.data });
   // The old single allowance is now the default leave type's allowance.

@@ -32,8 +32,9 @@ export async function exportWorkbook(res: Response, b: Business) {
     punches.map((p) => [p.date, name.get(p.userId), p.kind, p.time, p.distanceMeters ?? '', p.lateReason ?? '']));
   const markName = (m: { status: string; half: boolean }) => (m.status === 'HalfDay' ? 'Half day' : m.status === 'Leave' && m.half ? 'Leave (half day)' : m.status);
   sheet('Owner marks', ['Date', 'Name', 'Mark', 'Note', 'Marked by'], marks.map((m) => [m.date, name.get(m.userId), markName(m), m.note ?? '', name.get(m.byUserId) ?? '']));
-  sheet('Payslips', ['Month', 'Name', 'Gross (Rs)', 'Paid days', 'Unpaid days', 'Unpaid cut (Rs)', 'Prof. tax (Rs)', 'Advance repaid (Rs)', 'Claims paid back (Rs)', 'Net (Rs)', 'Status'],
-    slips.map((s) => [s.month, name.get(s.userId), s.grossMinor / 100, s.paidDays, s.unpaidDays, s.unpaidDeductionMinor / 100, s.professionalTaxMinor / 100, s.advanceDeductionMinor / 100, s.reimbursementMinor / 100, s.netMinor / 100, s.status]));
+  sheet('Payslips', ['Month', 'Name', 'Gross (Rs)', 'Paid days', 'Unpaid days', 'Unpaid cut (Rs)', 'Prof. tax (Rs)', 'Advance repaid (Rs)', 'Claims paid back (Rs)', 'Overtime (hours)', 'Overtime pay (Rs)', 'Net (Rs)', 'Status'],
+    slips.map((s) => [s.month, name.get(s.userId), s.grossMinor / 100, s.paidDays, s.unpaidDays, s.unpaidDeductionMinor / 100, s.professionalTaxMinor / 100, s.advanceDeductionMinor / 100, s.reimbursementMinor / 100,
+      Math.round((s.overtimeMinutes / 60) * 100) / 100, s.overtimeMinor / 100, s.netMinor / 100, s.status]));
   sheet('Advances', ['Name', 'Amount (Rs)', 'Monthly repayment (Rs)', 'From month', 'Reason', 'Status', 'Asked by', 'Given on', 'Repaid (Rs)', 'Balance (Rs)'],
     advances.map((a) => { const repaid = a.repayments.reduce((s, r) => s + r.amountMinor, 0);
       return [name.get(a.userId), a.amountMinor / 100, a.monthlyRepayMinor / 100, a.startMonth, a.reason ?? '', a.status, a.requestedBy, a.givenOn ?? '', repaid / 100, a.status === 'Active' ? (a.amountMinor - repaid) / 100 : 0]; }));

@@ -14,7 +14,11 @@ export async function api<T = any>(path: string, body?: unknown, method?: string
 }
 
 export const rupees = (minor: number) => `₹${Math.round(minor / 100).toLocaleString('en-IN')}`;
-export const short = (hhmm?: string | null) => (hhmm ? hhmm.replace(/^0/, '') : '—');
+/** 195 -> "3h 15m". */
+export const hours = (minutes: number) => [Math.floor(minutes / 60) ? `${Math.floor(minutes / 60)}h` : '', minutes % 60 ? `${minutes % 60}m` : ''].filter(Boolean).join(' ') || '0h';
+/** How the owner pays overtime: 0 = recorded only. */
+export const OT_RATES: { value: number; label: string }[] = [{ value: 0, label: 'Record it, don’t pay extra' }, { value: 1, label: 'Normal hourly pay (1×)' }, { value: 1.5, label: 'Time and a half (1.5×)' }, { value: 2, label: 'Double (2×)' }];
+export const short =(hhmm?: string | null) => (hhmm ? hhmm.replace(/^0/, '') : '—');
 export const LABEL: Record<string, string> = { Present: 'Present', Late: 'Late', HalfDay: 'Half day', Leave: 'Leave', Absent: 'Absent', Off: 'Off', Holiday: 'Holiday', NotYet: 'Not in' };
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const monthName = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;

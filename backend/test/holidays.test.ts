@@ -13,7 +13,8 @@ describe('holidays in the day status', () => {
   });
   it('a punch on a holiday still shows the work, and the owner’s mark still wins', () => {
     expect(dayStatus({ ...base, date: DIWALI, holiday: true, timeIn: '09:20' })).toBe('Present');
-    expect(dayStatus({ ...base, date: DIWALI, holiday: true, timeIn: '10:30' })).toBe('Late');
+    // No shift on a holiday, so nobody is late: the work is overtime (round 14).
+    expect(dayStatus({ ...base, date: DIWALI, holiday: true, timeIn: '10:30' })).toBe('Present');
     expect(dayStatus({ ...base, date: DIWALI, holiday: true, mark: 'Leave' })).toBe('Leave');
   });
   it('a holiday on the weekly off reads as a holiday (both are days off)', () => {

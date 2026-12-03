@@ -19,6 +19,10 @@ model Business {
   graceMinutes     Int      @default(10)
   weeklyOff        Int      @default(0) // 0 = Sunday ... 6 = Saturday
   paidLeavePerYear Int      @default(12)
+  /// Shift length in minutes, In to Out with lunch included. Time past it is overtime.
+  shiftMinutes     Int      @default(540)
+  /// Overtime pay as a multiple of the hourly rate: 0 (recorded, not paid), 1, 1.5 or 2.
+  overtimeRate     Float    @default(0)
   /// What goes on Roll Call's invoices to this business (name defaults to the business name).
   billingName      String?
   billingGstin     String?
@@ -134,7 +138,10 @@ model Payslip {
   advanceDeductionMinor Int      @default(0)
   /// Approved expense claims paid back with this salary (added, not taken off).
   reimbursementMinor   Int       @default(0)
-  netMinor             Int
+  /// Overtime worked that month and what it paid (0 when the business records overtime without paying it).
+  overtimeMinutes      Int       @default(0)
+  overtimeMinor        Int       @default(0)
+  netMinor            Int
   status               String    @default("Draft") // Draft | Released
   releasedAt           DateTime?
 

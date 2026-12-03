@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Me } from '../App';
-import { api, ApiError, dayName, LABEL, monthName, readLocation, rupees, short } from '../api';
+import { api, ApiError, dayName, hours, LABEL, monthName, readLocation, rupees, short } from '../api';
 import { Icon, Sheet, ThemeSwitch } from '../ui';
 import { StaffAdvances } from './Advances';
 import { StaffClaims } from './Claims';
@@ -113,7 +113,8 @@ export function StaffHome({ me }: { me: Me }) {
   </>;
 }
 
-interface Pay { month: string; monthlyMinor: number | null; earnedSoFarMinor: number; days: { date: string; status: string; half?: boolean }[];
+interface Pay { month: string; monthlyMinor: number | null; earnedSoFarMinor: number; days: { date: string; status: string; half?: boolean; overtimeMinutes?: number }[];
+  overtime?: { minutes: number; payMinor: number; rate: number };
   counts: { present: number; late: number; halfDay?: number; leave: number; absent: number }; payslips: { id: string; month: string; netMinor: number; unpaidDays: number }[] }
 
 export function StaffPay() {
@@ -138,9 +139,10 @@ export function StaffPay() {
     <div className="card stack">
       <div className="label">{monthName(p.month)}</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 5 }}>
-        {p.days.map((d) => <div key={d.date} className={`s-${d.status}${d.half ? ' half' : ''}`} title={`${d.date}: ${d.half ? 'Half-day leave' : LABEL[d.status]}`} style={{ aspectRatio: '1', borderRadius: 8, display: 'grid', placeItems: 'center', fontSize: 12 }}>{Number(d.date.slice(8))}</div>)}
+        {p.days.map((d) => <div key={d.date} className={`s-${d.status}${d.half ? ' half' : ''}`} title={`${d.date}: ${d.half ? 'Half-day leave' : LABEL[d.status]}${d.overtimeMinutes ? `, overtime ${hours(d.overtimeMinutes)}` : ''}`} style={{ aspectRatio: '1', borderRadius: 8, display: 'grid', placeItems: 'center', fontSize: 12 }}>{Number(d.date.slice(8))}</div>)}
       </div>
       {p.counts.halfDay ? <p className="meta" style={{ margin: 0 }}>{p.counts.halfDay === 1 ? '1 half day' : `${p.counts.halfDay} half days`} this month, each paid as half a day.</p> : null}
+      {p.overtime?.minutes ? <p className="meta" style={{ margin: 0 }}>Overtime this month: <b className="num">{hours(p.overtime.minutes)}</b>{p.overtime.payMinor ? `, ${rupees(p.overtime.payMinor)} on top of your salary.` : '. The owner records it; it isn’t paid extra.'}</p> : null}
     </div>
     <StaffLeaves />
     <StaffAdvances />
