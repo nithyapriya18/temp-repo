@@ -2,7 +2,8 @@
 import type { Business, User } from '@prisma/client';
 import { prisma } from './db.js';
 import { activeAdvancesByUser } from './advances.js';
-import { advanceDeductions, computePay, datesOfMonth, dayStatus, todayIst, type DayStatus } from './rules.js';
+import { defaultType, ensureLeaveTypes, leaveUsed } from './leaves.js';
+import { advanceDeductions, computePay, datesOfMonth, dayStatus, leaveLeft, todayIst, type DayStatus } from './rules.js';
 
 export async function business(id: string) {
   return prisma.business.findUniqueOrThrow({ where: { id } });
@@ -39,26 +40,35 @@ export async function monthDays(b: Business, users: User[], month: string) {
     prisma.dayMark.findMany({ where: { userId: { in: ids }, date: { gte: dates[0], lte: dates.at(-1)! } } }),
   ]);
   const today = todayIst();
-  const out = new Map<string, { date: string; status: DayStatus }[]>();
+  const out = new Map<string, MonthDay[]>();
   for (const u of users) {
-    out.set(u.id, dates.map((date) => ({
-      date,
-      status: u.joiningDate && date < u.joiningDate ? 'Off'
+    out.set(u.id, dates.map((date) => {
+      const mark = marks.find((m) => m.userId === u.id && m.date === date);
+      const status: DayStatus = u.joiningDate && date < u.joiningDate ? 'Off'
         : dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: b.shiftStart, graceMinutes: b.graceMinutes,
-          timeIn: punches.find((p) => p.userId === u.id && p.date === date)?.time, mark: marks.find((m) => m.userId === u.id && m.date === date)?.status }),
-    })));
+          timeIn: punches.find((p) => p.userId === u.id && p.date === date)?.time, mark: mark?.status });
+      return status === 'Leave' && mark?.leaveTypeId ? { date, status, leaveTypeId: mark.leaveTypeId } : { date, status };
+    }));
   }
   return out;
 }
 
-/** Paid leave left at the start of a month: the yearly allowance minus leave marked earlier in the same year. */
-async function leaveLeft(b: Business, userId: string, month: string) {
-  const used = await prisma.dayMark.count({ where: { userId, status: 'Leave', date: { gte: `${month.slice(0, 4)}-01-01`, lt: `${month}-01` } } });
-  return Math.max(0, b.paidLeavePerYear - used);
+export type MonthDay = { date: string; status: DayStatus; leaveTypeId?: string };
+
+/** Paid leave left per type at the start of a month: each type's yearly allowance minus leave marked earlier that year. */
+async function leaveLeftAt(b: Business, userId: string, month: string) {
+  const types = await ensureLeaveTypes(b);
+  const used = await leaveUsed(userId, types, `${month.slice(0, 4)}-01-01`, `${month}-01`);
+  const byType = Object.fromEntries(types.map((t) => [t.id, leaveLeft(t, used[t.id] ?? 0)]));
+  const def = defaultType(types);
+  return { byType, defaultId: def?.id, defaultLeft: def ? byType[def.id] : 0 };
 }
 
-export async function payFor(b: Business, u: User, month: string, days: { date: string; status: DayStatus }[]) {
-  return computePay({ monthlyMinor: u.monthlySalaryMinor ?? 0, month, days, paidLeaveLeft: await leaveLeft(b, u.id, month), joiningDate: u.joiningDate }, todayIst());
+export async function payFor(b: Business, u: User, month: string, days: MonthDay[]) {
+  const left = await leaveLeftAt(b, u.id, month);
+  // A plain owner Leave mark counts against the default type, sharing its pool.
+  const typed = days.map((d) => (d.status === 'Leave' && !d.leaveTypeId && left.defaultId ? { ...d, leaveTypeId: left.defaultId } : d));
+  return computePay({ monthlyMinor: u.monthlySalaryMinor ?? 0, month, days: typed, paidLeaveLeft: left.defaultLeft, leaveLeftByType: left.byType, joiningDate: u.joiningDate }, todayIst());
 }
 
 /** Salaries for a month: released payslips stay as they were; everyone else is worked out from attendance now. */

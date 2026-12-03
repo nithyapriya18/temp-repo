@@ -3,6 +3,7 @@ import type { Me } from '../App';
 import { api, ApiError, dayName, LABEL, monthName, readLocation, rupees, short } from '../api';
 import { Icon, Sheet, ThemeSwitch } from '../ui';
 import { StaffAdvances } from './Advances';
+import { StaffLeaves } from './Leaves';
 
 interface Today { date: string; now: string; shiftStart: string; graceMinutes: number; radiusMeters: number; hasLocation: boolean; businessName: string;
   punches: Record<string, { time: string; distance: number | null }>; next: 'In' | 'LunchOut' | 'LunchIn' | 'Out' | null; mark: string | null }
@@ -134,6 +135,7 @@ export function StaffPay() {
         {p.days.map((d) => <div key={d.date} className={`s-${d.status}`} title={`${d.date}: ${LABEL[d.status]}`} style={{ aspectRatio: '1', borderRadius: 8, display: 'grid', placeItems: 'center', fontSize: 12 }}>{Number(d.date.slice(8))}</div>)}
       </div>
     </div>
+    <StaffLeaves />
     <StaffAdvances />
     <div className="stack">
       <h2>Payslips</h2>

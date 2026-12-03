@@ -3,6 +3,7 @@ import type { Me } from '../App';
 import { api, dayName, LABEL, monthName, readLocation, rupees, short } from '../api';
 import { copy, Icon, Sheet, ThemeSwitch } from '../ui';
 import { OwnerAdvances } from './Advances';
+import { LeaveTypesCard, OwnerLeaves } from './Leaves';
 
 type Status = 'Present' | 'Late' | 'Leave' | 'Absent' | 'Off' | 'NotYet';
 interface Person { id: string; name: string; designation: string | null; mobile: string; timeIn: string | null; lateReason: string | null; status: Status; markedByOwner: boolean; note: string | null; punches: Record<string, string> }
@@ -90,6 +91,7 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
       </div>
     )}
     {open && <MarkSheet person={open} date={data.date} onClose={() => setOpen(null)} onSaved={load} />}
+    {data.people.length > 0 && <OwnerLeaves weeklyOff={b.weeklyOff} onChanged={load} />}
   </>;
 }
 
@@ -247,14 +249,14 @@ const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 
 export function OwnerSettings({ me, onSaved }: { me: Me; onSaved: () => void }) {
   const b = me.business!;
-  const [f, setF] = useState({ name: b.name, shiftStart: b.shiftStart, graceMinutes: String(b.graceMinutes), weeklyOff: String(b.weeklyOff), radiusMeters: String(b.radiusMeters), paidLeavePerYear: String(b.paidLeavePerYear) });
+  const [f, setF] = useState({ name: b.name, shiftStart: b.shiftStart, graceMinutes: String(b.graceMinutes), weeklyOff: String(b.weeklyOff), radiusMeters: String(b.radiusMeters) });
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setMsg(''); setError('');
-    try { await api('/owner/business', { name: f.name, shiftStart: f.shiftStart, graceMinutes: Number(f.graceMinutes), weeklyOff: Number(f.weeklyOff), radiusMeters: Number(f.radiusMeters), paidLeavePerYear: Number(f.paidLeavePerYear) }, 'PATCH'); setMsg('Saved.'); onSaved(); } catch (err) { setError((err as Error).message); }
+    try { await api('/owner/business', { name: f.name, shiftStart: f.shiftStart, graceMinutes: Number(f.graceMinutes), weeklyOff: Number(f.weeklyOff), radiusMeters: Number(f.radiusMeters) }, 'PATCH'); setMsg('Saved.'); onSaved(); } catch (err) { setError((err as Error).message); }
   };
   const setHere = async () => {
     setBusy(true); setMsg(''); setError('');
@@ -285,9 +287,9 @@ export function OwnerSettings({ me, onSaved }: { me: Me; onSaved: () => void }) 
         <label className="field grow"><span>Weekly off</span><select id="weeklyOff" value={f.weeklyOff} onChange={set('weeklyOff')}>{DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}</select></label>
         <label className="field grow"><span>Punch within (metres)</span><input id="radius" inputMode="numeric" value={f.radiusMeters} onChange={set('radiusMeters')} /></label>
       </div>
-      <label className="field"><span>Paid leave a year (days)</span><input id="paidLeave" inputMode="numeric" value={f.paidLeavePerYear} onChange={set('paidLeavePerYear')} /></label>
       <button className="btn">Save</button>
     </form>
+    <LeaveTypesCard />
     <div className="card stack">
       <h2>Look</h2>
       <ThemeSwitch />

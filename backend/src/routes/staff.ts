@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { need } from '../lib/auth.js';
 import { advanceView } from '../lib/advances.js';
 import { audit, prisma } from '../lib/db.js';
-import { checkPlace, isLate, nextMonth, rupees, timeNowIst, todayIst } from '../lib/rules.js';
+import { balances, cancelLeave, checkLeave, LeaveError, leaveView } from '../lib/leaves.js';
+import { addDays, checkPlace, isLate, leaveRangeProblem, nextMonth, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendPayslip } from '../lib/payslip.js';
 import { business, monthDays, payFor } from '../lib/service.js';
 
@@ -72,6 +73,54 @@ staff.post('/advances', async (req, res) => {
     startMonth: nextMonth(todayIst().slice(0, 7)), reason: body.data.reason, status: 'Requested', requestedBy: 'Staff' } });
   await audit(req.user!.businessId, req.user!.id, 'advance.request', `${rupees(a.amountMinor)}: ${a.reason}`);
   res.status(201).json({ id: a.id });
+});
+
+// ---- Leaves ----
+staff.get('/leaves', async (req, res) => {
+  const b = await business(req.user!.businessId);
+  const year = todayIst().slice(0, 4);
+  const [bal, list] = await Promise.all([
+    balances(b, req.user!.id, year),
+    prisma.leaveRequest.findMany({ where: { userId: req.user!.id }, include: { leaveType: true }, orderBy: [{ fromDate: 'desc' }, { createdAt: 'desc' }], take: 50 }),
+  ]);
+  const types = await prisma.leaveType.findMany({ where: { businessId: b.id, active: true }, orderBy: { createdAt: 'asc' } });
+  res.json({ today: todayIst(), year, weeklyOff: b.weeklyOff, balances: bal, types: types.map((t) => ({ id: t.id, name: t.name, paid: t.paid })), leaves: list.map(leaveView) });
+});
+
+staff.post('/leaves', async (req, res) => {
+  const body = z.object({ leaveTypeId: z.string(), fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reason: z.string().trim().min(3).max(120) }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Pick the leave type, the days, and say why.' });
+  const { fromDate, toDate } = body.data;
+  // Leave can be asked for up to 7 days back (a sick day you couldn't ask for in time), not earlier.
+  if (fromDate < addDays(todayIst(), -7)) return res.status(400).json({ error: 'For leave more than a week back, ask the owner to mark it.' });
+  const b = await business(req.user!.businessId);
+  const me = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
+  try {
+    const { type, dates } = await checkLeave(b, me, body.data.leaveTypeId, fromDate, toDate);
+    const problem = leaveRangeProblem(fromDate, toDate, dates.length);
+    if (problem) return res.status(400).json({ error: problem });
+    const bal = (await balances(b, me.id, fromDate.slice(0, 4))).find((t) => t.id === type.id);
+    const unpaidDays = !type.paid ? dates.length : Math.max(0, dates.length - Math.max(0, (bal?.left ?? 0) - (bal?.pending ?? 0)));
+    const r = await prisma.leaveRequest.create({ data: { businessId: b.id, userId: me.id, leaveTypeId: type.id, fromDate, toDate, days: dates.length, reason: body.data.reason, status: 'Requested', requestedBy: 'Staff' } });
+    await audit(b.id, me.id, 'leave.request', `${type.name} ${fromDate}${toDate !== fromDate ? ` to ${toDate}` : ''} (${dates.length} days): ${body.data.reason}`);
+    res.status(201).json({ id: r.id, days: dates.length, unpaidDays });
+  } catch (e) {
+    if (e instanceof LeaveError) return res.status(e.status).json({ error: e.message });
+    throw e;
+  }
+});
+
+/** Staff can take back a request still waiting, or approved leave that hasn't started yet. */
+staff.post('/leaves/:id/cancel', async (req, res) => {
+  const r = await prisma.leaveRequest.findFirst({ where: { id: req.params.id, userId: req.user!.id }, include: { user: true, leaveType: true } });
+  if (!r) return res.status(404).json({ error: 'That leave isn’t there any more.' });
+  if (r.status === 'Approved' && r.fromDate <= todayIst()) return res.status(409).json({ error: 'This leave has already started. Ask the owner to change it.' });
+  try { await cancelLeave(r, req.user!.id); } catch (e) {
+    if (e instanceof LeaveError) return res.status(e.status).json({ error: e.message });
+    throw e;
+  }
+  await audit(r.businessId, req.user!.id, 'leave.cancel', `${r.leaveType.name} ${r.fromDate} to ${r.toDate}`);
+  res.json({ ok: true });
 });
 
 staff.get('/payslips/:id.pdf', async (req, res) => {

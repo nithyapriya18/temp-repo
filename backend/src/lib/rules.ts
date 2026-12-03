@@ -53,10 +53,12 @@ export function professionalTaxMinor(grossMinor: number, month: string): number 
 export interface PayInput {
   monthlyMinor: number;
   month: string;
-  /** Status of every day of the month, in order. */
-  days: { date: string; status: DayStatus }[];
-  /** Paid leave days still left in the year before this month. */
+  /** Status of every day of the month, in order. Leave days may say which leave type they count against. */
+  days: { date: string; status: DayStatus; leaveTypeId?: string | null }[];
+  /** Paid leave days still left in the year before this month, for leave days with no (known) type. */
   paidLeaveLeft: number;
+  /** Paid days still left per leave type before this month. An unpaid type has 0, so every day of it is unpaid. */
+  leaveLeftByType?: Record<string, number>;
   joiningDate?: string | null;
 }
 
@@ -68,7 +70,8 @@ export interface PayInput {
 export function computePay(input: PayInput, upTo?: string) {
   const working = input.days.filter((d) => d.status !== 'Off');
   const counted = working.filter((d) => !input.joiningDate || d.date >= input.joiningDate);
-  let leaveLeft = input.paidLeaveLeft;
+  const pools: Record<string, number> = { ...(input.leaveLeftByType ?? {}) };
+  let defaultLeft = input.paidLeaveLeft;
   let unpaid = 0;
   let leaveUsed = 0;
   let paidSoFar = 0;
@@ -77,7 +80,9 @@ export function computePay(input: PayInput, upTo?: string) {
     if (d.status === 'Absent') paid = 0;
     if (d.status === 'Leave') {
       leaveUsed += 1;
-      if (leaveLeft >= 1) leaveLeft -= 1;
+      const key = d.leaveTypeId && d.leaveTypeId in pools ? d.leaveTypeId : null;
+      const left = key ? pools[key] : defaultLeft;
+      if (left >= 1) { if (key) pools[key] -= 1; else defaultLeft -= 1; }
       else paid = 0;
     }
     if (paid === 0) unpaid += 1;
@@ -152,6 +157,54 @@ export function advanceDeductions(advances: AdvanceInput[], month: string, avail
     room -= amt;
   }
   return { lines, totalMinor: lines.reduce((s, l) => s + l.amountMinor, 0) };
+}
+
+// ---- Leaves -------------------------------------------------------------------------------------------------
+// Each business has leave types with a yearly allowance (calendar year). Approved leave becomes a Leave mark on
+// each working day; paid days beyond the type's allowance, and every day of an unpaid type, are unpaid in salary.
+
+export const DEFAULT_LEAVE_TYPES = [
+  { name: 'Casual', paid: true, isDefault: true },
+  { name: 'Sick', paid: true, isDefault: false, paidDaysPerYear: 6 },
+  { name: 'Unpaid', paid: false, isDefault: false, paidDaysPerYear: 0 },
+] as const;
+
+export const addDays = (date: string, n: number) => {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
+/** The working days from `from` to `to` (both included), skipping the weekly off and days before joining. */
+export function leaveWorkingDays(from: string, to: string, weeklyOff: number, joiningDate?: string | null): string[] {
+  const out: string[] = [];
+  for (let d = from; d <= to && out.length < 400; d = addDays(d, 1)) {
+    if (weekday(d) === weeklyOff) continue;
+    if (joiningDate && d < joiningDate) continue;
+    out.push(d);
+  }
+  return out;
+}
+
+/** Why a leave range can't be asked for, or null when it can. */
+export function leaveRangeProblem(from: string, to: string, workingDays: number): string | null {
+  if (to < from) return 'The last day can’t be before the first day.';
+  if (from.slice(0, 4) !== to.slice(0, 4)) return 'Leave can’t cross 31 December. Ask for the days in each year separately.';
+  if (addDays(from, 60) < to) return 'Ask for at most 60 days at a time.';
+  if (workingDays === 0) return 'Those days are all weekly offs, so no leave is needed.';
+  return null;
+}
+
+/** Paid days left in a type this year. Unpaid types have none. */
+export const leaveLeft = (t: { paid: boolean; paidDaysPerYear: number }, usedThisYear: number) => (t.paid ? Math.max(0, t.paidDaysPerYear - usedThisYear) : 0);
+
+export const rangesOverlap = (aFrom: string, aTo: string, bFrom: string, bTo: string) => aFrom <= bTo && bFrom <= aTo;
+
+/** The months (YYYY-MM) a date range touches. */
+export function monthsOf(from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = nextMonth(m)) out.push(m);
+  return out;
 }
 
 const EARTH_RADIUS_METERS = 6_371_000;

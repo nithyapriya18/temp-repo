@@ -6,7 +6,8 @@ import { audit, prisma } from '../lib/db.js';
 import { exportWorkbook } from '../lib/export.js';
 import { sendPayslip } from '../lib/payslip.js';
 import { advanceView } from '../lib/advances.js';
-import { addMinutes, MARKS, nextMonth, normaliseMobile, rupees, timeNowIst, todayIst } from '../lib/rules.js';
+import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveView, overBalance, writeLeaveMarks } from '../lib/leaves.js';
+import { addMinutes, leaveRangeProblem, MARKS, nextMonth, normaliseMobile, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { business, dayBoard, monthDays, salaries } from '../lib/service.js';
 
 export const owner = Router();
@@ -31,7 +32,8 @@ owner.post('/marks', async (req, res) => {
   if (body.data.status === 'Clear') await prisma.dayMark.deleteMany({ where: { userId: u.id, date: body.data.date } });
   else await prisma.dayMark.upsert({ where: { userId_date: { userId: u.id, date: body.data.date } },
     create: { businessId: u.businessId, userId: u.id, date: body.data.date, status: body.data.status, note: body.data.note, byUserId: req.user!.id },
-    update: { status: body.data.status, note: body.data.note, byUserId: req.user!.id } });
+    // A hand mark replaces whatever an approved leave wrote on that day.
+    update: { status: body.data.status, note: body.data.note, byUserId: req.user!.id, leaveTypeId: null, leaveRequestId: null } });
   await audit(u.businessId, req.user!.id, 'mark', `${u.name} ${body.data.date}: ${body.data.status}`);
   res.json({ ok: true });
 });
@@ -174,6 +176,125 @@ owner.post('/advances/:id/decide', async (req, res) => {
   res.json({ ok: true });
 });
 
+// ---- Leaves ----
+owner.get('/leave-types', async (req, res) => {
+  const types = await ensureLeaveTypes(await business(req.user!.businessId));
+  res.json({ types: types.map((t) => ({ id: t.id, name: t.name, paid: t.paid, paidDaysPerYear: t.paidDaysPerYear, isDefault: t.isDefault, active: t.active })) });
+});
+
+const typeBody = z.object({ name: z.string().trim().min(2).max(30), paid: z.boolean(), paidDaysPerYear: z.number().int().min(0).max(365), active: z.boolean() });
+
+owner.post('/leave-types', async (req, res) => {
+  const body = typeBody.omit({ active: true }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Give the leave type a name and how many paid days a year.' });
+  const b = await business(req.user!.businessId);
+  await ensureLeaveTypes(b);
+  if (await prisma.leaveType.findFirst({ where: { businessId: b.id, name: { equals: body.data.name, mode: 'insensitive' } } })) return res.status(409).json({ error: 'There is already a leave type with that name.' });
+  const t = await prisma.leaveType.create({ data: { businessId: b.id, name: body.data.name, paid: body.data.paid, paidDaysPerYear: body.data.paid ? body.data.paidDaysPerYear : 0 } });
+  await audit(b.id, req.user!.id, 'leave-type.add', `${t.name}: ${t.paid ? `${t.paidDaysPerYear} paid days a year` : 'unpaid'}`);
+  res.status(201).json({ id: t.id });
+});
+
+owner.patch('/leave-types/:id', async (req, res) => {
+  const body = typeBody.partial().safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: body.error.issues[0].message });
+  const t = await prisma.leaveType.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId } });
+  if (!t) return res.status(404).json({ error: 'That leave type isn’t there any more.' });
+  if (t.isDefault && (body.data.active === false || body.data.paid === false)) return res.status(409).json({ error: `${t.name} is the leave your own Leave marks count against, so it stays on and paid.` });
+  if (body.data.name && body.data.name.toLowerCase() !== t.name.toLowerCase() && await prisma.leaveType.findFirst({ where: { businessId: t.businessId, name: { equals: body.data.name, mode: 'insensitive' } } })) return res.status(409).json({ error: 'There is already a leave type with that name.' });
+  const paid = body.data.paid ?? t.paid;
+  await prisma.leaveType.update({ where: { id: t.id }, data: { ...body.data, paidDaysPerYear: paid ? body.data.paidDaysPerYear : 0 } });
+  if (t.isDefault && body.data.paidDaysPerYear != null) await prisma.business.update({ where: { id: t.businessId }, data: { paidLeavePerYear: body.data.paidDaysPerYear } });
+  await audit(t.businessId, req.user!.id, 'leave-type.edit', `${t.name}: ${Object.keys(body.data).join(', ')}`);
+  res.json({ ok: true });
+});
+
+owner.get('/leaves', async (req, res) => {
+  const b = await business(req.user!.businessId);
+  await ensureLeaveTypes(b);
+  const today = todayIst();
+  const list = await prisma.leaveRequest.findMany({ where: { businessId: b.id }, include: { leaveType: true, user: { select: { name: true } } }, orderBy: [{ fromDate: 'desc' }, { createdAt: 'desc' }], take: 300 });
+  const views = list.map(leaveView);
+  res.json({
+    today,
+    requests: views.filter((l) => l.status === 'Requested').sort((x, y) => x.fromDate.localeCompare(y.fromDate)),
+    onLeaveToday: views.filter((l) => l.status === 'Approved' && l.fromDate <= today && l.toDate >= today),
+    upcoming: views.filter((l) => l.status === 'Approved' && l.fromDate > today).sort((x, y) => x.fromDate.localeCompare(y.fromDate)),
+    past: views.filter((l) => (l.status === 'Approved' && l.toDate < today) || l.status === 'Rejected' || l.status === 'Cancelled'),
+  });
+});
+
+owner.get('/leaves/balances/:userId', async (req, res) => {
+  const u = await prisma.user.findFirst({ where: { id: req.params.userId, businessId: req.user!.businessId, role: 'Staff' } });
+  if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
+  const year = (isoDate.safeParse(req.query.date).data ?? todayIst()).slice(0, 4);
+  res.json({ year, balances: await balances(await business(u.businessId), u.id, year) });
+});
+
+const leaveSend = (res: import('express').Response, e: unknown) => {
+  if (e instanceof LeaveError) return res.status(e.status).json({ error: e.message });
+  throw e;
+};
+
+/** The owner records leave directly (a phone call, a note on paper): it is approved at once. */
+owner.post('/leaves', async (req, res) => {
+  const body = z.object({ userId: z.string(), leaveTypeId: z.string(), fromDate: isoDate, toDate: isoDate, reason: z.string().trim().max(120).optional() }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Pick the person, the leave type and the days.' });
+  const b = await business(req.user!.businessId);
+  const u = await prisma.user.findFirst({ where: { id: body.data.userId, businessId: b.id, role: 'Staff' } });
+  if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
+  const { fromDate, toDate } = body.data;
+  try {
+    const { type, dates } = await checkLeave(b, u, body.data.leaveTypeId, fromDate, toDate);
+    const problem = leaveRangeProblem(fromDate, toDate, dates.length);
+    if (problem) return res.status(400).json({ error: problem });
+    const unpaid = await overBalance(b, u.id, type.id, fromDate, dates.length);
+    const r = await prisma.$transaction(async (tx) => {
+      const r = await tx.leaveRequest.create({ data: { businessId: b.id, userId: u.id, leaveTypeId: type.id, fromDate, toDate, days: dates.length, reason: body.data.reason || null,
+        status: 'Approved', requestedBy: 'Owner', decidedByUserId: req.user!.id } });
+      await writeLeaveMarks(tx, r, type.name, dates, req.user!.id);
+      return r;
+    });
+    await audit(b.id, req.user!.id, 'leave.record', `${u.name} ${type.name} ${fromDate}${toDate !== fromDate ? ` to ${toDate}` : ''} (${dates.length} days)`);
+    res.status(201).json({ id: r.id, days: dates.length, unpaidDays: type.paid ? unpaid : dates.length });
+  } catch (e) { leaveSend(res, e); }
+});
+
+owner.post('/leaves/:id/decide', async (req, res) => {
+  const body = z.object({ approve: z.boolean(), note: z.string().trim().max(120).optional() }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Choose to approve or turn down the leave.' });
+  const b = await business(req.user!.businessId);
+  const r = await prisma.leaveRequest.findFirst({ where: { id: req.params.id, businessId: b.id }, include: { user: true, leaveType: true } });
+  if (!r) return res.status(404).json({ error: 'That request isn’t there any more.' });
+  if (r.status !== 'Requested') return res.status(409).json({ error: 'This request has already been answered.' });
+  if (!body.data.approve) {
+    await prisma.leaveRequest.update({ where: { id: r.id }, data: { status: 'Rejected', decidedByUserId: req.user!.id, decisionNote: body.data.note || null } });
+    await audit(b.id, req.user!.id, 'leave.reject', `${r.user.name} ${r.leaveType.name} ${r.fromDate} to ${r.toDate}`);
+    return res.json({ ok: true });
+  }
+  try {
+    const { dates } = await checkLeave(b, r.user, r.leaveTypeId, r.fromDate, r.toDate, r.id);
+    const unpaid = await overBalance(b, r.userId, r.leaveTypeId, r.fromDate, dates.length);
+    await prisma.$transaction(async (tx) => {
+      // Only a request still waiting is approved, so two taps can't write it twice.
+      const done = await tx.leaveRequest.updateMany({ where: { id: r.id, status: 'Requested' }, data: { status: 'Approved', days: dates.length, decidedByUserId: req.user!.id, decisionNote: body.data.note || null } });
+      if (done.count !== 1) throw new LeaveError(409, 'This request has already been answered.');
+      await writeLeaveMarks(tx, r, r.leaveType.name, dates, req.user!.id);
+    });
+    await audit(b.id, req.user!.id, 'leave.approve', `${r.user.name} ${r.leaveType.name} ${r.fromDate} to ${r.toDate} (${dates.length} days)`);
+    res.json({ ok: true, days: dates.length, unpaidDays: r.leaveType.paid ? unpaid : dates.length });
+  } catch (e) { leaveSend(res, e); }
+});
+
+/** Cancelling approved leave takes its marks off again, as long as no payslip for those months is saved. */
+owner.post('/leaves/:id/cancel', async (req, res) => {
+  const r = await prisma.leaveRequest.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId }, include: { user: true, leaveType: true } });
+  if (!r) return res.status(404).json({ error: 'That leave isn’t there any more.' });
+  try { await cancelLeave(r, req.user!.id); } catch (e) { return leaveSend(res, e); }
+  await audit(r.businessId, req.user!.id, 'leave.cancel', `${r.user.name} ${r.leaveType.name} ${r.fromDate} to ${r.toDate}`);
+  res.json({ ok: true });
+});
+
 owner.get('/payslips/:id.pdf', async (req, res) => {
   const slip = await prisma.payslip.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId }, include: { user: true, business: true } });
   if (!slip) return res.status(404).json({ error: 'Payslip not found.' });
@@ -186,6 +307,8 @@ owner.patch('/business', async (req, res) => {
     weeklyOff: z.number().int().min(0).max(6).optional(), paidLeavePerYear: z.number().int().min(0).max(60).optional() }).safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: body.error.issues[0].message });
   await prisma.business.update({ where: { id: req.user!.businessId }, data: body.data });
+  // The old single allowance is now the default leave type's allowance.
+  if (body.data.paidLeavePerYear != null) await prisma.leaveType.updateMany({ where: { businessId: req.user!.businessId, isDefault: true }, data: { paidDaysPerYear: body.data.paidLeavePerYear } });
   await audit(req.user!.businessId, req.user!.id, 'settings', Object.keys(body.data).join(', '));
   res.json({ ok: true });
 });

@@ -5,12 +5,13 @@ import type { Response } from 'express';
 import { prisma } from './db.js';
 
 export async function exportWorkbook(res: Response, b: Business) {
-  const [users, punches, marks, slips, advances] = await Promise.all([
+  const [users, punches, marks, slips, advances, leaves] = await Promise.all([
     prisma.user.findMany({ where: { businessId: b.id }, orderBy: { name: 'asc' } }),
     prisma.punch.findMany({ where: { businessId: b.id }, orderBy: [{ date: 'asc' }, { time: 'asc' }] }),
     prisma.dayMark.findMany({ where: { businessId: b.id }, orderBy: { date: 'asc' } }),
     prisma.payslip.findMany({ where: { businessId: b.id }, orderBy: { month: 'asc' } }),
     prisma.advance.findMany({ where: { businessId: b.id }, include: { repayments: true }, orderBy: { createdAt: 'asc' } }),
+    prisma.leaveRequest.findMany({ where: { businessId: b.id }, include: { leaveType: true }, orderBy: { fromDate: 'asc' } }),
   ]);
   const name = new Map(users.map((u) => [u.id, u.name]));
   const wb = new ExcelJS.Workbook();
@@ -32,6 +33,8 @@ export async function exportWorkbook(res: Response, b: Business) {
       return [name.get(a.userId), a.amountMinor / 100, a.monthlyRepayMinor / 100, a.startMonth, a.reason ?? '', a.status, a.requestedBy, a.givenOn ?? '', repaid / 100, a.status === 'Active' ? (a.amountMinor - repaid) / 100 : 0]; }));
   sheet('Advance repayments', ['Month', 'Name', 'Amount (Rs)'],
     advances.flatMap((a) => a.repayments.map((r) => [r.month, name.get(a.userId), r.amountMinor / 100])));
+  sheet('Leave', ['Name', 'Type', 'Paid type', 'From', 'To', 'Working days', 'Reason', 'Status', 'Asked by', 'Owner note'],
+    leaves.map((l) => [name.get(l.userId), l.leaveType.name, l.leaveType.paid ? 'Yes' : 'No', l.fromDate, l.toDate, l.days, l.reason ?? '', l.status, l.requestedBy, l.decisionNote ?? '']));
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="Roll-Call-${b.name.replace(/[^\w]+/g, '-')}.xlsx"`);
   await wb.xlsx.write(res);

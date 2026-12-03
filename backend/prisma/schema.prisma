@@ -27,6 +27,8 @@ model Business {
   payslips Payslip[]
   events   AuditEvent[]
   advances Advance[]
+  leaveTypes    LeaveType[]
+  leaveRequests LeaveRequest[]
 }
 
 model User {
@@ -49,6 +51,7 @@ model User {
   marks    DayMark[]
   payslips Payslip[]
   advances Advance[]
+  leaves   LeaveRequest[]
 
   @@index([businessId])
 }
@@ -81,6 +84,10 @@ model DayMark {
   status     String // Present | Late | Leave | Absent | Off
   note       String?
   byUserId   String
+  /// Set on Leave marks: which leave type it counts against (none = the business's default type).
+  leaveTypeId    String?
+  /// Set when an approved leave request wrote this mark; cancelling the leave removes it.
+  leaveRequestId String?
   updatedAt  DateTime @updatedAt
 
   business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
@@ -150,6 +157,48 @@ model AdvanceRepayment {
   payslip Payslip @relation(fields: [payslipId], references: [id], onDelete: Cascade)
 
   @@unique([advanceId, month])
+}
+
+/// A kind of leave with a yearly allowance. Unpaid types have no allowance: every day is unpaid.
+model LeaveType {
+  id              String   @id @default(cuid())
+  businessId      String
+  name            String
+  paidDaysPerYear Int      @default(0)
+  paid            Boolean  @default(true)
+  /// The type a plain owner "Leave" mark counts against. One per business.
+  isDefault       Boolean  @default(false)
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+
+  business Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  requests LeaveRequest[]
+
+  @@unique([businessId, name])
+}
+
+/// Leave asked for by staff (or recorded by the owner). Approving writes a Leave mark on each working day.
+model LeaveRequest {
+  id              String   @id @default(cuid())
+  businessId      String
+  userId          String
+  leaveTypeId     String
+  fromDate        String
+  toDate          String
+  days            Int // working days in the range (weekly offs skipped)
+  reason          String?
+  status          String // Requested | Approved | Rejected | Cancelled
+  requestedBy     String // Owner | Staff
+  decidedByUserId String?
+  decisionNote    String?
+  createdAt       DateTime @default(now())
+
+  business  Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  leaveType LeaveType @relation(fields: [leaveTypeId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, status])
+  @@index([userId])
 }
 
 /// Who changed what: every owner mark, salary release and password reset.

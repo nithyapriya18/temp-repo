@@ -42,6 +42,14 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   schedule shown to both sides; payslip PDF and Excel export include it. Owner: Salaries tab, bottom. Staff: My pay.
   Demo: Ravi Kumar has an active advance; Meena Pillai has a request waiting. `npm test` now also runs an API test
   against its own throwaway Postgres (39 tests).
+- 3 Dec (night build, round 5): leaves. Leave types with a yearly paid allowance (Casual 12 = the old setting,
+  Sick 6, Unpaid; owner can add, change or switch off types in Settings). Staff ask (type, days, reason) on My pay
+  and see what's left per type, with a warning when days will be unpaid; they can take back a waiting request or
+  approved leave that hasn't started. Owner (Today tab, bottom) approves or turns down with a note, records leave
+  told by phone, sees who's on leave today and coming up, and can cancel leave. Approved leave writes a Leave mark
+  per working day; paid days past the type's balance and all unpaid leave come off salary. Locked once that month's
+  payslip is saved; every action audited; Excel has a Leave sheet. Demo: Sunita (Casual) and Imran (Unpaid) last
+  month, Priya has a Sick request waiting. 72 tests. Re-run `npm run demo -w backend` to get the new demo data.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`
