@@ -159,22 +159,26 @@ export async function payFor(b: Business, u: User, month: string, days: MonthDay
   const shiftMinutes = (shift ?? await shiftFor(b, u)).minutes;
   // A plain owner Leave mark counts against the default type, sharing its pool.
   const typed = days.map((d) => (d.status === 'Leave' && !d.leaveTypeId && left.defaultId ? { ...d, leaveTypeId: left.defaultId } : d));
-  return computePay({ monthlyMinor: u.monthlySalaryMinor ?? 0, payType: asPayType(u.payType), month, days: typed, paidLeaveLeft: left.defaultLeft, leaveLeftByType: left.byType, joiningDate: u.joiningDate,
+  return computePay({ monthlyMinor: u.monthlySalaryMinor ?? 0, payType: asPayType(u.payType), month, days: typed, paidLeaveLeft: left.defaultLeft, leaveLeftByType: left.byType, joiningDate: u.joiningDate, leftOn: u.active ? null : u.leftOn,
     overtimeRate: b.overtimeRate, shiftMinutes, pf: b.pfEnabled && !u.noPf, esi: b.esiEnabled && !u.noEsi, allowances: allowanceList(u.allowances) }, todayIst());
 }
 
 /** Salaries for a month: released payslips stay as they were; everyone else is worked out from attendance now. */
 export async function salaries(b: Business, month: string) {
   const last = datesOfMonth(month).at(-1)!;
-  // Only people employed in that month (joined on or before its last day).
-  const users = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff', active: true, monthlySalaryMinor: { not: null }, OR: [{ joiningDate: null }, { joiningDate: { lte: last } }] }, orderBy: { name: 'asc' } });
+  // Only people employed in that month: joined on or before its last day, and still here or marked as left on or
+  // after its first day (so the month someone leaves in, and any month before it still unsaved, can be paid and saved;
+  // pay stops at the day they left). Someone switched off before leaving dates were kept has no leftOn and stays off.
+  const users = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff', monthlySalaryMinor: { not: null },
+    AND: [{ OR: [{ joiningDate: null }, { joiningDate: { lte: last } }] }, { OR: [{ active: true }, { leftOn: { gte: `${month}-01` } }] }] }, orderBy: { name: 'asc' } });
   const [days, slips, advances, claims, shifts] = await Promise.all([monthDays(b, users, month), prisma.payslip.findMany({ where: { businessId: b.id, month } }),
     activeAdvancesByUser(b.id), claimsForMonth(b.id, month), listShifts(b.id)]);
   const rows: SalaryRow[] = [];
   for (const u of users) {
     const slip = slips.find((s) => s.userId === u.id && s.status === 'Released');
-    if (slip) { rows.push(slipRow(u, slip)); continue; }
-    const common = { userId: u.id, name: u.name, mobile: u.mobile, designation: u.designation, monthlyMinor: u.monthlySalaryMinor!, released: false, payslipId: null as string | null };
+    // A leaver's saved payslip reads as saved and switched off, like the register's rows for people no longer here.
+    if (slip) { rows.push({ ...slipRow(u, slip), leftNote: u.active ? null : leftNoteFor(u) }); continue; }
+    const common = { userId: u.id, name: u.name, mobile: u.mobile, designation: u.designation, monthlyMinor: u.monthlySalaryMinor!, released: false, payslipId: null as string | null, leftOn: u.active ? null : u.leftOn };
     const pay = await payFor(b, u, month, days.get(u.id)!, shiftOf(b, u.shiftId, shifts));
     // Advance repayments come only out of earned pay; claims are the person's own money and are always paid in full.
     const adv = advanceDeductions(advances.get(u.id) ?? [], month, pay.netMinor);
@@ -193,6 +197,8 @@ export async function salaries(b: Business, month: string) {
 /** A saved payslip as a salary row: it keeps the pay type, rate and every amount it was worked out with. */
 function slipRow(u: User, slip: Payslip) {
   return { userId: u.id, name: u.name, mobile: u.mobile, designation: u.designation, monthlyMinor: u.monthlySalaryMinor ?? slip.payRateMinor ?? 0, released: true, payslipId: slip.id as string | null,
+    /** The day they were marked as left, for someone who has left (null while they work here). */
+    leftOn: (u.active ? null : u.leftOn) as string | null,
     payType: asPayType(slip.payType), payRateMinor: slip.payRateMinor ?? u.monthlySalaryMinor ?? 0, workedMinutes: slip.workedMinutes, grossMinor: slip.grossMinor, workingDays: slip.workingDays, paidDays: slip.paidDays, unpaidDays: slip.unpaidDays,
     unpaidDeductionMinor: slip.unpaidDeductionMinor, overtimeMinutes: slip.overtimeMinutes, overtimeMinor: slip.overtimeMinor,
     allowanceMinor: slip.allowanceMinor, allowanceLines: allowanceList(slip.allowanceLines), professionalTaxMinor: slip.professionalTaxMinor,

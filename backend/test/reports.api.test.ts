@@ -163,12 +163,19 @@ describe('owner reports', () => {
     expect(theirs[0]).toMatchObject({ month: months().thisMonth, people: 0, costMinor: 0, attendancePct: null, staff: [] });
   });
 
-  it('someone switched off keeps their saved month’s cost but drops out of later months', async () => {
+  it('someone switched off keeps their saved month’s cost but drops out of the months after they left', async () => {
     const owner = await login('9000000001');
     const { prevMonth, prev2Month } = months();
     const before = await reports(owner);
     const arjun = before[0].staff.find((p: any) => p.name === 'Arjun Gowda');
     expect((await call(owner, `/owner/staff/${arjun.userId}`, { active: false }, 'PATCH')).status).toBe(200);
+    // Marked as left today, he worked all of last month, so that open month still pays him.
+    const leftToday = (await reports(owner)).find((m) => m.month === prevMonth);
+    expect(leftToday.people).toBe(12);
+    expect(leftToday.staff.some((p: any) => p.userId === arjun.userId)).toBe(true);
+    // Say he really left on the last day of the saved month: from then on he is off.
+    const [y, m] = prev2Month.split('-').map(Number);
+    await prisma.user.update({ where: { id: arjun.userId }, data: { leftOn: `${prev2Month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}` } });
     const after = await reports(owner);
     const saved = after.find((m) => m.month === prev2Month);
     expect(saved.costMinor).toBe(before[0].costMinor);
@@ -194,7 +201,7 @@ describe('owner reports', () => {
     expect((await fetch(`${base}/api/owner/payslips/${arjun.payslipId}.pdf`, { headers: { cookie: owner.cookie } })).status).toBe(200);
     // Saving it again does nothing: it is already saved.
     expect((await call(owner, '/owner/salaries/release', { month: prev2Month, userIds: [arjun.userId] })).data.released).toBe(0);
-    // In the month not yet saved he is simply gone (nothing was paid to him).
+    // In the month not yet saved (after the day he left) he is simply gone (nothing was paid to him).
     const open = (await call(owner, `/owner/salaries?month=${prevMonth}`)).data;
     expect(open.rows.some((r: any) => r.name === 'Arjun Gowda')).toBe(false);
     expect(open.totalMinor).toBe(list.find((m) => m.month === prevMonth).netMinor);

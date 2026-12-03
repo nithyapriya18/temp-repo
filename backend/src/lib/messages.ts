@@ -40,6 +40,9 @@ export const MESSAGES = {
   leaveWaitingFor: 'A leave request is already waiting for {dates}.',
   leaveMonthSaved: '{name}’s payslip for {month} is already saved, so leave in that month can’t change.',
   leaveCancelSaved: '{name}’s payslip for {month} is already saved, so this leave can’t be cancelled.',
+  // The same two, said to the person themself (staff asking or cancelling their own leave)
+  ownLeaveMonthSaved: 'Your payslip for {month} is already saved, so leave in that month can’t change.',
+  ownLeaveCancelSaved: 'Your payslip for {month} is already saved, so this leave can’t be cancelled.',
   leaveClosed: 'This leave is already closed.',
   leaveChanged: 'This leave changed a moment ago. Refresh and try again.',
   // Bills

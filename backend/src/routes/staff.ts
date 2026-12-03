@@ -179,7 +179,7 @@ staff.post('/leaves', async (req, res) => {
   const b = await business(req.user!.businessId);
   const me = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
   try {
-    const { type, dates, amount } = await checkLeave(b, me, body.data.leaveTypeId, fromDate, toDate, undefined, halfDay);
+    const { type, dates, amount } = await checkLeave(b, me, body.data.leaveTypeId, fromDate, toDate, undefined, halfDay, true);
     const problem = leaveRangeProblem(fromDate, toDate, dates.length, halfDay);
     if (problem) return res.status(400).json({ error: problem });
     const bal = (await balances(b, me.id, fromDate.slice(0, 4))).find((t) => t.id === type.id);

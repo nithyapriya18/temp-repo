@@ -268,6 +268,8 @@ export interface PayInput {
   /** Paid days still left per leave type before this month. An unpaid type has 0, so every day of it is unpaid. */
   leaveLeftByType?: Record<string, number>;
   joiningDate?: string | null;
+  /** The day the person was marked as left (their last day on the books): later days aren't counted, like days before joining. */
+  leftOn?: string | null;
   /** Overtime pay as a multiple of the normal hourly rate (0 = overtime is recorded but not paid). */
   overtimeRate?: number;
   /** Shift length in minutes (In to Out, lunch included): the hourly rate is a day's pay over this. */
@@ -305,6 +307,8 @@ export function allowanceShares(list: Allowance[], paidDays: number, workingDays
  * Absent days and leave beyond the yearly allowance are unpaid. Overtime is paid on top at the business's rate.
  */
 const workingDaysOf = (input: PayInput) => input.days.filter((d) => d.status !== 'Off' && d.status !== 'Holiday' && !(d.dayOff && (d.status === 'Present' || d.status === 'Late')));
+/** On the books that day: on or after joining, and on or before the day they were marked as left. */
+const employedOn = (input: PayInput) => (d: { date: string }) => (!input.joiningDate || d.date >= input.joiningDate) && (!input.leftOn || d.date <= input.leftOn);
 
 export function computePay(input: PayInput, upTo?: string) {
   const payType = input.payType ?? 'Monthly';
@@ -317,7 +321,7 @@ export function computePay(input: PayInput, upTo?: string) {
 
 function salaryPay(input: PayInput, upTo?: string) {
   const working = workingDaysOf(input);
-  const counted = working.filter((d) => !input.joiningDate || d.date >= input.joiningDate);
+  const counted = working.filter(employedOn(input));
   const pools: Record<string, number> = { ...(input.leaveLeftByType ?? {}) };
   let defaultLeft = input.paidLeaveLeft;
   let unpaid = 0;
@@ -344,7 +348,7 @@ function salaryPay(input: PayInput, upTo?: string) {
   const grossMinor = Math.round((input.monthlyMinor * counted.length) / total);
   const unpaidDeductionMinor = Math.round((input.monthlyMinor * unpaid) / total);
   const overtimeMinutes = input.days
-    .filter((d) => !input.joiningDate || d.date >= input.joiningDate)
+    .filter(employedOn(input))
     .reduce((s, d) => s + (d.overtimeMinutes ?? 0), 0);
   const overtimeMinor = overtimePayMinor(input.monthlyMinor, working.length, input.shiftMinutes ?? DEFAULT_SHIFT_MINUTES, overtimeMinutes, input.overtimeRate ?? 0);
   const allowances = input.allowances ?? [];
@@ -390,7 +394,7 @@ function salaryPay(input: PayInput, upTo?: string) {
  */
 function hourlyPay(input: PayInput) {
   const rate = input.monthlyMinor;
-  const joined = (d: { date: string }) => !input.joiningDate || d.date >= input.joiningDate;
+  const joined = employedOn(input);
   const days = input.days.filter(joined);
   let regular = 0, overtime = 0;
   for (const d of days) {

@@ -50,6 +50,25 @@ describe('computePay', () => {
     const pay = computePay({ monthlyMinor: 2_500_000, month: '2026-11', days: month(() => 'Present'), paidLeaveLeft: 12, joiningDate: '2026-11-16' });
     expect(pay.workingDays).toBe(13);
   });
+  it('leaving mid-month pays up to the day they left; the days after are not absences', () => {
+    // Left on Sat 14 Nov: 12 working days (Sundays 1 and 8 are off). After that nobody punches, so the days read Absent.
+    const days = month((d) => (d <= '2026-11-14' ? 'Present' : 'Absent'));
+    const pay = computePay({ monthlyMinor: 2_500_000, month: '2026-11', days, paidLeaveLeft: 12, leftOn: '2026-11-14', allowances: [{ name: 'Travel', amountMinor: 250_000 }] });
+    expect(pay.workingDays).toBe(12);
+    expect(pay.unpaidDays).toBe(0);
+    expect(pay.grossMinor).toBe(1_200_000);
+    expect(pay.allowanceMinor).toBe(120_000);
+    // A day rate pays the days on the books only.
+    expect(computePay({ monthlyMinor: 100_000, payType: 'Daily', month: '2026-11', days, paidLeaveLeft: 0, leftOn: '2026-11-14' }).grossMinor).toBe(1_200_000);
+    // Hourly: hours after the day they left aren't paid (none should exist, but a stray punch shouldn't count).
+    const hourly = computePay({ monthlyMinor: 10_000, payType: 'Hourly', month: '2026-11', days: days.map((d) => ({ ...d, workedMinutes: d.status === 'Off' ? 0 : 480 })), paidLeaveLeft: 0, leftOn: '2026-11-14' });
+    expect(hourly.workedMinutes).toBe(12 * 480);
+  });
+  it('joining and leaving in the same month pays only the days between', () => {
+    const pay = computePay({ monthlyMinor: 2_500_000, month: '2026-11', days: month(() => 'Present'), paidLeaveLeft: 12, joiningDate: '2026-11-09', leftOn: '2026-11-21' });
+    expect(pay.workingDays).toBe(12); // 9 to 21 Nov, less Sunday 15
+    expect(pay.grossMinor).toBe(1_200_000);
+  });
 });
 
 describe('checkPlace', () => {

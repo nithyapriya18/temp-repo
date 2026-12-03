@@ -197,6 +197,12 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   sheet offers "Remove papers and details" (two taps), allowed only once they have left: it deletes their papers and
   clears the bank account, IFSC, emergency contact and address. Attendance and payslips stay. Owner only, logged
   without the account number. Excel Staff sheet gets a "Left on" column. 377 tests.
+- 4 Dec (night build, round 38): a leaver's last salary. Before, Mark as left took the person off Salaries at once, so
+  their last month could never be worked out or saved. Now they stay on Salaries for every month up to the one they
+  left in, paid only up to the day they left (monthly, daily and hourly; allowances follow), and the owner can save
+  that last payslip straight away ("Save last") instead of waiting for the month to end. The Staff list and the
+  leaver's card say "Last salary not saved yet" until it is. Staff asking or cancelling leave in a saved month now
+  read "Your payslip for…" instead of their own name (Hindi, Kannada, Tamil too). 385 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

@@ -196,11 +196,37 @@ describe('leaves, end to end', () => {
 
   it('once last month’s payslip is saved, its leave can’t be added or cancelled', async () => {
     expect((await call(owner, '/owner/salaries/release', { month: lastMonth, userIds: [staffId] })).status).toBe(200);
-    expect((await call(owner, '/owner/leaves', { userId: staffId, leaveTypeId: types.Casual.id, fromDate: lastWork[8], toDate: lastWork[8] })).status).toBe(409);
+    const add = await call<{ error: string }>(owner, '/owner/leaves', { userId: staffId, leaveTypeId: types.Casual.id, fromDate: lastWork[8], toDate: lastWork[8] });
+    expect(add.status).toBe(409);
+    // The owner hears it by the person's name…
+    expect(add.data.error).toMatch(/^.+’s payslip for \d{4}-\d{2} is already saved, so leave in that month can’t change\.$/);
     const unpaid = await prisma.leaveRequest.findFirstOrThrow({ where: { userId: staffId, fromDate: lastWork[2] } });
-    expect((await call(owner, `/owner/leaves/${unpaid.id}/cancel`, {})).status).toBe(409);
+    const cancel = await call<{ error: string }>(owner, `/owner/leaves/${unpaid.id}/cancel`, {});
+    expect(cancel.status).toBe(409);
+    expect(cancel.data.error).toMatch(/’s payslip for .* so this leave can’t be cancelled\.$/);
     const slip = await prisma.payslip.findFirstOrThrow({ where: { userId: staffId, month: lastMonth } });
     expect(slip.unpaidDays).toBe(2);
+  });
+
+  it('the person themself hears “Your payslip…”, not their own name', async () => {
+    const { checkLeave, cancelLeave, LeaveError } = await import('../src/lib/leaves.js');
+    const me = await prisma.user.findUniqueOrThrow({ where: { id: staffId } });
+    const b = await prisma.business.findUniqueOrThrow({ where: { id: me.businessId } });
+    const own = await checkLeave(b, me, types.Casual.id, lastWork[8], lastWork[8], undefined, false, true).catch((e) => e);
+    expect(own).toBeInstanceOf(LeaveError);
+    expect(own.message).toBe(`Your payslip for ${lastMonth} is already saved, so leave in that month can’t change.`);
+    const unpaid = await prisma.leaveRequest.findFirstOrThrow({ where: { userId: staffId, fromDate: lastWork[2] }, include: { user: true } });
+    const ownCancel = await cancelLeave(unpaid, staffId).catch((e) => e);
+    expect(ownCancel.message).toBe(`Your payslip for ${lastMonth} is already saved, so this leave can’t be cancelled.`);
+    // Through the staff route: a sick day up to a week back that falls in the saved month comes back coded, in “your” words.
+    const weekBack = rules.addDays(rules.todayIst(), -7);
+    const day = lastWork.filter((d) => d >= weekBack).at(-1);
+    if (day) {
+      const r = await call<{ error: string; code: string; vars: { month: string } }>(staffJar, '/me/leaves', { leaveTypeId: types.Sick.id, fromDate: day, toDate: day, reason: 'Fever' });
+      expect(r.status).toBe(409);
+      expect(r.data.code).toBe('ownLeaveMonthSaved');
+      expect(r.data.vars).toEqual({ month: lastMonth });
+    }
   });
 
   it('the default type keeps the old yearly-leave setting in step and can’t be switched off', async () => {

@@ -144,3 +144,105 @@ describe('removing a leaver’s papers and details', () => {
     expect((await lastEdit('staff.edit', 'Ravi Kumar')).detail).toBe('Ravi Kumar (brought back)');
   }, 30_000);
 });
+
+const shiftMonth = (ym: string, n: number) => { const d = new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1 + n, 1)); return d.toISOString().slice(0, 7); };
+type SalaryRow = { userId: string; name: string; leftOn: string | null; released: boolean; workingDays: number; grossMinor: number; netMinor: number };
+
+describe('a leaver’s last salary', () => {
+  const thisMonth = todayIst().slice(0, 7);
+  const lastMonth = shiftMonth(thisMonth, -1);
+  const salaryRows = async (owner: Jar, month: string) => (await call<{ rows: SalaryRow[] }>(owner, `/owner/salaries?month=${month}`)).data.rows;
+
+  it('stays on Salaries for the month they left in, paid only up to that day, and the staff list says it isn’t saved', async () => {
+    const owner = await login('9000000001');
+    const sunita = await person('Sunita Rao');
+    expect((await call(owner, `/owner/staff/${sunita.id}`, { active: false }, 'PATCH')).status).toBe(200);
+    // The demo saved the month before last; last month is still open.
+    let row = (await call(owner, '/owner/staff')).data.people.find((p: any) => p.id === sunita.id);
+    expect(row).toMatchObject({ leftOn: todayIst(), lastSavedMonth: shiftMonth(thisMonth, -2) });
+    // Say she really left on the 10th of last month (the owner marked it late).
+    const leftOn = `${lastMonth}-10`;
+    await prisma.user.update({ where: { id: sunita.id }, data: { leftOn } });
+
+    const rows = await salaryRows(owner, lastMonth);
+    const mine = rows.find((r) => r.userId === sunita.id)!;
+    expect(mine).toMatchObject({ leftOn, released: false });
+    const { monthDays } = await import('../src/lib/service.js');
+    const b = await prisma.business.findUniqueOrThrow({ where: { id: sunita.businessId } });
+    const days = (await monthDays(b, [sunita], lastMonth)).get(sunita.id)!;
+    const onBooks = days.filter((d) => d.date <= leftOn && d.status !== 'Off' && d.status !== 'Holiday' && !(d.dayOff && (d.status === 'Present' || d.status === 'Late'))).length;
+    expect(mine.workingDays).toBe(onBooks);
+    // Everyone still here is worked out on the whole month.
+    expect(mine.workingDays).toBeLessThan(rows.find((r) => r.name === 'Ravi Kumar')!.workingDays);
+    // She isn't on this month's Salaries: she left before it began.
+    expect((await salaryRows(owner, thisMonth)).some((r) => r.userId === sunita.id)).toBe(false);
+
+    // Saving last month works as for anyone; then the staff list knows her last salary is done.
+    expect(await call(owner, '/owner/salaries/release', { month: lastMonth, userIds: [sunita.id] })).toMatchObject({ status: 200, data: { released: 1 } });
+    const slip = await prisma.payslip.findFirstOrThrow({ where: { userId: sunita.id, month: lastMonth } });
+    expect(slip.workingDays).toBe(onBooks);
+    row = (await call(owner, '/owner/staff')).data.people.find((p: any) => p.id === sunita.id);
+    expect(row.lastSavedMonth).toBe(lastMonth);
+    // Someone still here doesn't carry it.
+    expect((await call(owner, '/owner/staff')).data.people.find((p: any) => p.name === 'Ravi Kumar')).not.toHaveProperty('lastSavedMonth');
+  }, 30_000);
+
+  it('someone who left this month can be paid off before the month is over; nobody else can', async () => {
+    const owner = await login('9000000001');
+    const kiran = await person('Kiran Desai');
+    const ravi = await person('Ravi Kumar');
+    expect((await call(owner, '/owner/staff/' + kiran.id, { active: false }, 'PATCH')).status).toBe(200);
+    const mine = (await salaryRows(owner, thisMonth)).find((r) => r.userId === kiran.id)!;
+    expect(mine).toMatchObject({ leftOn: todayIst(), released: false });
+
+    expect((await call(owner, '/owner/salaries/release', { month: thisMonth, userIds: [ravi.id] })).status).toBe(409);
+    expect((await call(owner, '/owner/salaries/release', { month: shiftMonth(thisMonth, 1), userIds: [kiran.id] })).status).toBe(409);
+    // Asking for both saves only the leaver.
+    expect(await call(owner, '/owner/salaries/release', { month: thisMonth, userIds: [kiran.id, ravi.id] })).toMatchObject({ status: 200, data: { released: 1 } });
+    expect(await prisma.payslip.count({ where: { userId: ravi.id, month: thisMonth } })).toBe(0);
+    const slip = await prisma.payslip.findFirstOrThrow({ where: { userId: kiran.id, month: thisMonth } });
+    expect(slip).toMatchObject({ status: 'Released', workingDays: mine.workingDays, netMinor: mine.netMinor });
+    expect((await salaryRows(owner, thisMonth)).find((r) => r.userId === kiran.id)).toMatchObject({ released: true, leftOn: todayIst() });
+    expect((await prisma.auditEvent.findFirstOrThrow({ where: { action: 'payslip.release', detail: { startsWith: 'Kiran Desai' } }, orderBy: { createdAt: 'desc' } })).detail).toContain(thisMonth);
+    // The manager can't save anyone's pay.
+    const priya = await login('9000000005');
+    expect((await call(priya, '/owner/salaries/release', { month: thisMonth, userIds: [kiran.id] })).status).toBe(403);
+  }, 30_000);
+
+  it('someone switched off before leaving days were kept stays off Salaries, as before', async () => {
+    const owner = await login('9000000001');
+    const meena = await person('Meena Pillai');
+    await prisma.user.update({ where: { id: meena.id }, data: { active: false, leftOn: null } });
+    expect((await salaryRows(owner, lastMonth)).some((r) => r.userId === meena.id && !r.released)).toBe(false);
+    await prisma.user.update({ where: { id: meena.id }, data: { active: true } });
+  }, 30_000);
+});
+
+describe('what the Staff screen says after someone leaves', () => {
+  it('the card and the list line say whether the last salary is saved', async () => {
+    const { lastSalary, leavingCard, leftRowNote, leftDay } = await import('../../frontend/src/leaving');
+    expect(leftDay('2026-12-04')).toBe('4 Dec 2026');
+    expect(lastSalary('2026-12-04', '2026-11')).toEqual({ state: 'notSaved', month: '2026-12' });
+    expect(lastSalary('2026-12-04', '2026-12')).toEqual({ state: 'saved', month: '2026-12' });
+    expect(lastSalary('2026-12-04', null)).toEqual({ state: 'notSaved', month: '2026-12' });
+    expect(lastSalary(null, '2026-11')).toEqual({ state: 'unknown', month: null });
+
+    const open = leavingCard('Ravi', '2026-12-04', '2026-11', '2 papers and bank details');
+    expect(open.title).toBe('Ravi left on 4 Dec 2026');
+    expect(open.body).toBe('Their last salary (December 2026) isn’t saved yet. Save it on Salaries: it counts their days up to 4 Dec 2026. Roll Call still keeps their 2 papers and bank details. Keep the bank details until it is paid, then remove them so a copy of their ID isn’t lying around.');
+    expect(open.removeLabel).toBe('Remove anyway');
+    const done = leavingCard('Ravi', '2026-12-04', '2026-12', '2 papers and bank details');
+    expect(done.body).toBe('Their last salary (December 2026) is saved. Roll Call still keeps their 2 papers and bank details. Once it is paid you don’t need these. Remove them so a copy of their ID isn’t lying around. Attendance and payslips stay.');
+    expect(done.removeLabel).toBe('Remove papers and details');
+    // Nothing kept but the salary is open: just the salary line.
+    expect(leavingCard('Ravi', '2026-12-04', null, '').body).toBe('Their last salary (December 2026) isn’t saved yet. Save it on Salaries: it counts their days up to 4 Dec 2026.');
+    // Marked as left before the day was kept: the old wording.
+    expect(leavingCard('Ravi', null, null, 'bank details')).toEqual({ title: 'Ravi left', removeLabel: 'Remove papers and details',
+      body: 'Roll Call still keeps their bank details. Once the last salary is paid, you don’t need these. Remove them so a copy of their ID isn’t lying around. Attendance and payslips stay.' });
+
+    expect(leftRowNote('2 papers', '2026-12-04', '2026-11')).toBe('Last salary not saved yet · Still keeping 2 papers');
+    expect(leftRowNote('2 papers', '2026-12-04', '2026-12')).toBe('Still keeping 2 papers');
+    expect(leftRowNote('', '2026-12-04', '2026-12')).toBe('');
+    expect(leftRowNote('', null, null)).toBe('');
+  });
+});

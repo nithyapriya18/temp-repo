@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Me } from '../App';
 import { api, dayName, hours, LABEL, monthName, OT_RATES, readLocation, rupees, short } from '../api';
+import { lastSalary, leavingCard, leftDay, leftRowNote } from '../leaving';
 import { noOutLine, noOutPayNote, stillInNote, stillInText, weekdayName } from '../stillin';
 import { copy, Icon, Sheet, ThemeSwitch } from '../ui';
 import { OwnerAdvances } from './Advances';
@@ -239,7 +240,9 @@ interface SalaryRow { userId: string; name: string; mobile: string; monthlyMinor
   /** A saved payslip of someone no longer on Salaries (switched off since): shown read-only so the total matches what was paid. */
   leftNote?: string | null;
   /** Days this month with an In and no Out, still to fix before saving. */
-  noOutDays?: number }
+  noOutDays?: number;
+  /** Someone marked as left: the day they left (pay counts up to it, and their last payslip can be saved straight away). */
+  leftOn?: string | null }
 
 export function OwnerSalaries({ openMonth }: { openMonth?: (month: string) => void }) {
   const [month, setMonth] = useState<string | null>(null);
@@ -278,7 +281,8 @@ export function OwnerSalaries({ openMonth }: { openMonth?: (month: string) => vo
     {data.rows.map((r) => (
       <div key={r.userId} className="card row" style={{ padding: 12 }}>
         <div className="grow">
-          <div style={{ fontWeight: 600 }}>{r.name}{r.leftNote && <span className="meta" style={{ fontWeight: 400 }}> · {r.leftNote}, payslip saved</span>}</div>
+          <div style={{ fontWeight: 600 }}>{r.name}{r.leftOn ? <span className="meta" style={{ fontWeight: 400 }}> · left {leftDay(r.leftOn)}{r.released ? ', payslip saved' : ', paid up to that day'}</span>
+            : r.leftNote ? <span className="meta" style={{ fontWeight: 400 }}> · {r.leftNote}, payslip saved</span> : null}</div>
           <div className="meta">{r.payType === 'Hourly' ? <span style={{ whiteSpace: 'nowrap' }}>{hours(r.workedMinutes ?? 0)} at {payLabel(r.payRateMinor ?? 0, 'Hourly')}</span>
             : <>{r.paidDays} days paid{r.payType === 'Daily' ? ` at ${payLabel(r.payRateMinor ?? 0, 'Daily')}` : ''}</>}{r.unpaidDays ? <> · <span style={{ whiteSpace: 'nowrap' }}>{r.unpaidDays} unpaid (−{rupees(r.unpaidDeductionMinor)})</span></> : null}{r.overtimeMinutes ? <> · <span style={{ whiteSpace: 'nowrap' }}>OT {hours(r.overtimeMinutes)}{r.overtimeMinor ? ` +${rupees(r.overtimeMinor)}` : ' (not paid)'}</span></> : null}{r.allowanceMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Allowances +{rupees(r.allowanceMinor)}</span></> : null}{r.professionalTaxMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PT −{rupees(r.professionalTaxMinor)}</span></> : null}{r.pfMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PF −{rupees(r.pfMinor)}</span></> : null}{r.esiMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>ESI −{rupees(r.esiMinor)}</span></> : null}{r.advanceDeductionMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Advance −{rupees(r.advanceDeductionMinor)}</span></> : null}{r.reimbursementMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Bills +{rupees(r.reimbursementMinor)}</span></> : null}</div>
           {!r.released && r.noOutDays ? <div className="meta" style={{ color: 'var(--bad)' }}>{noOutPayNote(r.payType, r.noOutDays)}</div> : null}
@@ -287,9 +291,10 @@ export function OwnerSalaries({ openMonth }: { openMonth?: (month: string) => vo
           <div className="num" style={{ fontWeight: 700 }}>{rupees(r.netMinor)}</div>
           {r.released && r.payslipId && <a className="meta" href={`/api/owner/payslips/${r.payslipId}.pdf`} target="_blank" rel="noreferrer">PDF</a>}
         </div>
-        {data.finished && !r.leftNote && (r.released
+        {/* Someone who left can be paid off before the month is over: their pay stops at the day they left. */}
+        {(data.finished || r.leftOn) && (r.released ? !r.leftNote || r.leftOn : !r.leftNote) && (r.released
           ? <a className="btn small soft" href={`https://wa.me/91${r.mobile}?text=${waText(r)}`} target="_blank" rel="noreferrer" aria-label={`Tell ${r.name} on WhatsApp`} style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}>WhatsApp</a>
-          : <button className="btn small" onClick={() => release([r.userId])}>Save</button>)}
+          : <button className="btn small" onClick={() => release([r.userId])} aria-label={data.finished ? `Save ${r.name}’s payslip` : `Save ${r.name}’s last payslip`}>{data.finished ? 'Save' : 'Save last'}</button>)}
       </div>
     ))}
     {noOutTotal > 0 && (
@@ -319,7 +324,9 @@ const leftDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString
 interface StaffRow { id: string; name: string; mobile: string; designation: string | null; monthlySalaryMinor: number | null; payType?: PayType; joiningDate: string | null; active: boolean; leftOn?: string | null; mustChangePassword: boolean; shiftId: string | null; shiftName: string | null;
   noPf?: boolean; noEsi?: boolean; allowances?: { name: string; amountMinor: number }[]; manager?: boolean;
   /** Profile details and how many papers are on file (owner only). */
-  emergencyName?: string | null; emergencyMobile?: string | null; address?: string | null; bankAccount?: string | null; bankIfsc?: string | null; documents?: number }
+  emergencyName?: string | null; emergencyMobile?: string | null; address?: string | null; bankAccount?: string | null; bankIfsc?: string | null; documents?: number;
+  /** Someone who left: the latest month whose payslip is saved (owner only). */
+  lastSavedMonth?: string | null }
 interface ShiftOption { id: string; name: string; hours: string }
 /** Which of PF / ESI the business takes (the staff form shows a "leave out" choice only for those). */
 type Statutory = { pf: boolean; esi: boolean };
@@ -336,7 +343,7 @@ export function OwnerStaff() {
     {data.people.map((p) => (
       <button key={p.id} className="card row" style={{ textAlign: 'left', opacity: p.active ? 1 : .55 }} onClick={() => setEditing(p)}>
         <div className="grow"><div style={{ fontWeight: 600 }}>{p.name}</div><div className="meta">{p.manager ? 'Manager · ' : ''}{p.designation ?? 'No role'}{p.shiftName ? ` · ${p.shiftName}` : ''} · {p.mobile}{p.mustChangePassword ? ' · hasn’t signed in yet' : ''}{p.active ? '' : p.leftOn ? ` · left ${leftDate(p.leftOn)}` : ' · left'}</div>
-          {!p.active && keptAfterLeaving(p) ? <div className="meta" style={{ fontSize: 13 }}>Still keeping {keptAfterLeaving(p)}</div> : null}
+          {!p.active && leftRowNote(keptAfterLeaving(p), p.leftOn, p.lastSavedMonth) ? <div className="meta" style={{ fontSize: 13 }}>{leftRowNote(keptAfterLeaving(p), p.leftOn, p.lastSavedMonth)}</div> : null}
           {p.active && (p.documents || (p.monthlySalaryMinor != null && !p.bankAccount)) ? <div className="meta" style={{ fontSize: 13 }}>{[p.documents ? `${p.documents} paper${p.documents === 1 ? '' : 's'}` : '', p.monthlySalaryMinor != null && !p.bankAccount ? 'no bank details' : ''].filter(Boolean).join(' · ')}</div> : null}</div>
         <span className="num" style={{ textAlign: 'right' }}>{p.monthlySalaryMinor != null ? payLabel(p.monthlySalaryMinor, p.payType) : 'No salary'}
           {p.allowances?.length ? <div className="meta">+{rupees(p.allowances.reduce((s, a) => s + a.amountMinor, 0))} allowances</div> : null}</span>
@@ -388,19 +395,21 @@ function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: St
   const toggle = async () => { try { await api(`/owner/staff/${person!.id}`, { active: !person!.active }, 'PATCH'); onSaved(); } catch (err) { setError((err as Error).message); } };
   // Someone who has left: offer to remove their papers and personal details (two taps; attendance and payslips stay).
   const kept = person && !person.active ? keptAfterLeaving(person) : '';
+  const salaryOpen = Boolean(person && !person.active && lastSalary(person.leftOn, person.lastSavedMonth).state === 'notSaved');
+  const card = person && (kept || salaryOpen) ? leavingCard(person.name.split(' ')[0], person.leftOn, person.lastSavedMonth, kept) : null;
   const [confirmClear, setConfirmClear] = useState(false);
   const clearPersonal = async () => { try { await api(`/owner/staff/${person!.id}/clear-personal`, {}); onSaved(); } catch (err) { setError((err as Error).message); } };
   return (
     <Sheet title={person ? person.name : 'Add a person'} onClose={onClose}>
-      {kept && <div className="card stack" role="region" aria-label="Kept after leaving" style={{ gap: 8 }}>
-        <div style={{ fontWeight: 600 }}>{person!.name.split(' ')[0]} left{person!.leftOn ? ` on ${leftDate(person!.leftOn)}` : ''}</div>
-        <p className="meta" style={{ margin: 0 }}>Roll Call still keeps their {kept}. Once the last salary is paid, you don’t need these. Remove them so a copy of their ID isn’t lying around. Attendance and payslips stay.</p>
-        {confirmClear
+      {card && <div className="card stack" role="region" aria-label="After leaving" style={{ gap: 8 }}>
+        <div style={{ fontWeight: 600 }}>{card.title}</div>
+        <p className="meta" style={{ margin: 0 }}>{card.body}</p>
+        {!kept ? null : confirmClear
           ? <div className="row" style={{ gap: 8 }}>
               <button type="button" className="btn grow" onClick={clearPersonal}>Yes, remove for good</button>
               <button type="button" className="btn soft" onClick={() => setConfirmClear(false)}>Keep</button>
             </div>
-          : <button type="button" className="btn soft" onClick={() => setConfirmClear(true)}>Remove papers and details</button>}
+          : <button type="button" className="btn soft" onClick={() => setConfirmClear(true)}>{card.removeLabel}</button>}
       </div>}
       <form className="stack" onSubmit={save}>
         <label className="field"><span>Name</span><input id="staffName" value={f.name} onChange={set('name')} required /></label>

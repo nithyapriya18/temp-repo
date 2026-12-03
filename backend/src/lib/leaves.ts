@@ -59,7 +59,7 @@ export class LeaveError extends Error { constructor(public status: number, messa
  * payslip is already saved. Returns the working days the leave covers, and `amount`: the leave days it uses
  * (half of one day for half-day leave).
  */
-export async function checkLeave(b: Business, user: { id: string; name: string; joiningDate: string | null }, typeId: string, from: string, to: string, ignoreId?: string, halfDay = false) {
+export async function checkLeave(b: Business, user: { id: string; name: string; joiningDate: string | null }, typeId: string, from: string, to: string, ignoreId?: string, halfDay = false, self = false) {
   const type = await prisma.leaveType.findFirst({ where: { id: typeId, businessId: b.id, active: true } });
   if (!type) throw new LeaveError(404, msg('leavePickType'));
   if (halfDay && from !== to) throw new LeaveError(400, msg('leaveHalfOneDay'));
@@ -68,7 +68,7 @@ export async function checkLeave(b: Business, user: { id: string; name: string; 
   const hit = clash.find((c) => rangesOverlap(from, to, c.fromDate, c.toDate));
   if (hit) throw new LeaveError(409, msg(hit.status === 'Approved' ? 'leaveApprovedFor' : 'leaveWaitingFor', { dates: hit.fromDate === hit.toDate ? hit.fromDate : `${hit.fromDate} to ${hit.toDate}` }));
   const saved = await prisma.payslip.findFirst({ where: { userId: user.id, status: 'Released', month: { in: monthsOf(from, to) } } });
-  if (saved) throw new LeaveError(409, msg('leaveMonthSaved', { name: user.name, month: saved.month }));
+  if (saved) throw new LeaveError(409, self ? msg('ownLeaveMonthSaved', { month: saved.month }) : msg('leaveMonthSaved', { name: user.name, month: saved.month }));
   return { type, dates, amount: leaveAmount({ days: dates.length, halfDay }) };
 }
 
@@ -85,7 +85,7 @@ export async function cancelLeave(r: LeaveRequest & { user: { name: string } }, 
   if (r.status !== 'Requested' && r.status !== 'Approved') throw new LeaveError(409, msg('leaveClosed'));
   if (r.status === 'Approved') {
     const saved = await prisma.payslip.findFirst({ where: { userId: r.userId, status: 'Released', month: { in: monthsOf(r.fromDate, r.toDate) } } });
-    if (saved) throw new LeaveError(409, msg('leaveCancelSaved', { name: r.user.name, month: saved.month }));
+    if (saved) throw new LeaveError(409, byUserId === r.userId ? msg('ownLeaveCancelSaved', { month: saved.month }) : msg('leaveCancelSaved', { name: r.user.name, month: saved.month }));
   }
   await prisma.$transaction(async (tx) => {
     const done = await tx.leaveRequest.updateMany({ where: { id: r.id, status: r.status }, data: { status: 'Cancelled', decidedByUserId: byUserId } });

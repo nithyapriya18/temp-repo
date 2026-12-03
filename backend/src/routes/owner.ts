@@ -250,9 +250,14 @@ owner.get('/staff', async (req, res) => {
     shiftId: p.shiftId, shiftName: shifts.find((s) => s.id === p.shiftId)?.name ?? null }));
   // A manager sees who is on the team (to record leave), never anyone's pay.
   if (req.user!.role !== 'Owner') return res.json({ shifts: shifts.map((s) => ({ id: s.id, name: s.name, hours: shiftHoursText(s) })), people: team });
+  // For people who left: the latest month whose payslip is saved, so the leaving card can say whether the last salary is done.
+  const leftIds = people.filter((p) => !p.active).map((p) => p.id);
+  const lastSlips = leftIds.length ? await prisma.payslip.groupBy({ by: ['userId'], where: { userId: { in: leftIds }, status: 'Released' }, _max: { month: true } }) : [];
+  const lastSavedOf = new Map(lastSlips.map((s) => [s.userId, s._max.month]));
   res.json({ pfEnabled: b.pfEnabled, esiEnabled: b.esiEnabled, shifts: shifts.map((s) => ({ id: s.id, name: s.name, hours: shiftHoursText(s) })),
     people: people.map((p, i) => ({ ...team[i], monthlySalaryMinor: p.monthlySalaryMinor, payType: asPayType(p.payType), mustChangePassword: p.mustChangePassword,
-      noPf: p.noPf, noEsi: p.noEsi, allowances: allowanceList(p.allowances), ...profileView(p), documents: docsOf.get(p.id) ?? 0 })) });
+      noPf: p.noPf, noEsi: p.noEsi, allowances: allowanceList(p.allowances), ...profileView(p), documents: docsOf.get(p.id) ?? 0,
+      ...(p.active ? {} : { lastSavedMonth: lastSavedOf.get(p.id) ?? null }) })) });
 });
 
 owner.post('/staff', async (req, res) => {
@@ -425,10 +430,18 @@ owner.get('/reports.xlsx', async (req, res) => {
 owner.post('/salaries/release', async (req, res) => {
   const body = z.object({ month: isoMonth, userIds: z.array(z.string()).min(1) }).safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: 'Pick whose payslips to save.' });
-  if (body.data.month >= todayIst().slice(0, 7)) return res.status(409).json({ error: 'Payslips can be saved once the month is over.' });
+  const thisMonth = todayIst().slice(0, 7);
+  if (body.data.month > thisMonth) return res.status(409).json({ error: 'Payslips can be saved once the month is over.' });
+  let userIds = body.data.userIds;
+  // This month: only someone already marked as left can be paid off now (their last salary, up to the day they left).
+  if (body.data.month === thisMonth) {
+    const left = await prisma.user.findMany({ where: { id: { in: userIds }, businessId: req.user!.businessId, active: false, leftOn: { gte: `${thisMonth}-01`, lte: todayIst() } }, select: { id: true } });
+    if (!left.length) return res.status(409).json({ error: 'Payslips can be saved once the month is over. Someone who has left can be paid off now.' });
+    userIds = left.map((u) => u.id);
+  }
   const b = await business(req.user!.businessId);
   try {
-    res.json({ ok: true, released: await releasePayslips(b, body.data.month, body.data.userIds, req.user!.id) });
+    res.json({ ok: true, released: await releasePayslips(b, body.data.month, userIds, req.user!.id) });
   } catch (e) {
     if (e instanceof ClaimsChanged) return res.status(409).json({ error: e.message, released: e.released });
     throw e;

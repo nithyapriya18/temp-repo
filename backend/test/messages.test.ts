@@ -54,6 +54,17 @@ describe('server messages to staff', () => {
     expect(serverErrorIn('en', { code: 'leaveMonthSaved', vars: { name: 'Ravi', month: '2026-11' } })).toBe('Ravi’s payslip for November 2026 is already saved, so leave in that month can’t change.');
   });
 
+  it('staff hear about their own saved payslip as “your”, not by their own name', () => {
+    expect(codeOf(msg('ownLeaveMonthSaved', { month: '2026-11' }))).toEqual({ code: 'ownLeaveMonthSaved', vars: { month: '2026-11' } });
+    expect(serverErrorIn('en', { code: 'ownLeaveMonthSaved', vars: { month: '2026-11' } })).toBe('Your payslip for November 2026 is already saved, so leave in that month can’t change.');
+    expect(serverErrorIn('en', { code: 'ownLeaveCancelSaved', vars: { month: '2026-11' } })).toBe('Your payslip for November 2026 is already saved, so this leave can’t be cancelled.');
+    const hi = serverErrorIn('hi', { code: 'ownLeaveMonthSaved', vars: { month: '2026-11' } });
+    expect(hi).toMatch(/^आपकी /);
+    expect(hi).not.toMatch(/2026-11/);
+    expect(serverErrorIn('ta', { code: 'ownLeaveCancelSaved', vars: { month: '2026-11' } })).toMatch(/^உங்கள் /);
+    expect(serverErrorIn('kn', { code: 'ownLeaveMonthSaved', vars: { month: '2026-11' } })).toMatch(/^ನಿಮ್ಮ /);
+  });
+
   it('sign-in and the first-password screen follow the phone’s language; owner calls and sign-up stay English', () => {
     expect(langFor('/auth/login', 'hi')).toBe('hi');
     expect(langFor('/auth/password', 'ta')).toBe('ta');
