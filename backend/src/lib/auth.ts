@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import type { NextFunction, Request, Response } from 'express';
 import { jwtVerify, SignJWT } from 'jose';
 import { prisma } from './db.js';
+import { msg } from './messages.js';
 
 const COOKIE = 'rc_session';
 const secret = () => {
@@ -47,8 +48,8 @@ export async function loadUser(req: Request, _res: Response, next: NextFunction)
 
 export function need(role?: 'Owner' | 'Staff') {
   return (req: Request, res: Response, next: NextFunction) => {
-    if (!req.user) return res.status(401).json({ error: 'Please sign in again.' });
-    if (req.user.mustChangePassword && !req.path.endsWith('/password')) return res.status(403).json({ error: 'Choose your own password first.', mustChangePassword: true });
+    if (!req.user) return res.status(401).json({ error: msg('signInAgain') });
+    if (req.user.mustChangePassword && !req.path.endsWith('/password')) return res.status(403).json({ error: msg('choosePasswordFirst'), mustChangePassword: true });
     if (role && req.user.role !== role) return res.status(403).json({ error: 'Only the owner can do this.' });
     next();
   };

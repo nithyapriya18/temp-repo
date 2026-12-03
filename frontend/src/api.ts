@@ -3,14 +3,23 @@ import { isLang, serverErrorIn, translate, type Lang } from './i18n';
 
 export class ApiError extends Error { constructor(message: string, public status: number, public data: Record<string, unknown>) { super(message); } }
 
-/** The staff screens' language (ui.tsx keeps it on <html lang>). Only the staff's own /me calls use it, so owner screens stay English. */
-const staffLang = (path: string): Lang => {
-  const l = typeof document === 'undefined' ? 'en' : document.documentElement.lang;
-  return path.startsWith('/me') && isLang(l) ? l : 'en';
-};
+/**
+ * The language a call's errors come back in. The staff's own /me calls, sign-in and the first-password screen use the
+ * language picked on this phone (ui.tsx keeps it on <html lang>); owner screens and owner sign-up stay English.
+ */
+export function langFor(path: string, picked: string | undefined): Lang {
+  const staffSide = path.startsWith('/me') || path === '/auth/login' || path === '/auth/password';
+  return staffSide && isLang(picked) ? picked : 'en';
+}
+
+/** A 401 on anything but the sign-in itself means the session ended (expired, password changed, or turned off by the owner). */
+export const endsSession = (path: string, status: number) => status === 401 && path !== '/auth/login';
+const signedOut = new Set<() => void>();
+/** App listens, so a session that ends mid-use goes back to sign-in with a note instead of an error on every card. */
+export function onSignedOut(f: () => void) { signedOut.add(f); return () => { signedOut.delete(f); }; }
 
 export async function api<T = any>(path: string, body?: unknown, method?: string): Promise<T> {
-  const lang = staffLang(path);
+  const lang = langFor(path, typeof document === 'undefined' ? undefined : document.documentElement.lang);
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {
@@ -23,6 +32,7 @@ export async function api<T = any>(path: string, body?: unknown, method?: string
     throw new ApiError(translate(lang, 'errOffline'), 0, {});
   }
   const data = await res.json().catch(() => ({}));
+  if (endsSession(path, res.status)) signedOut.forEach((f) => f());
   if (!res.ok) throw new ApiError(serverErrorIn(lang, data), res.status, data);
   return data as T;
 }

@@ -1,6 +1,7 @@
 // Server messages to staff: one English template per code here, and the same line in four languages in the app's dictionary.
 import { describe, expect, it } from 'vitest';
 import { serverErrorIn, STRINGS, type Key } from '../../frontend/src/i18n';
+import { endsSession, langFor } from '../../frontend/src/api';
 import { codeOf, MESSAGES, msg, type MessageCode } from '../src/lib/messages';
 import { claimProblem, leaveRangeProblem } from '../src/lib/rules';
 import { parsePhoto } from '../src/lib/claims';
@@ -51,6 +52,25 @@ describe('server messages to staff', () => {
     expect(saved).toMatch(/^Ravi ಅವರ /);
     expect(saved).not.toMatch(/2026-11/);
     expect(serverErrorIn('en', { code: 'leaveMonthSaved', vars: { name: 'Ravi', month: '2026-11' } })).toBe('Ravi’s payslip for November 2026 is already saved, so leave in that month can’t change.');
+  });
+
+  it('sign-in and the first-password screen follow the phone’s language; owner calls and sign-up stay English', () => {
+    expect(langFor('/auth/login', 'hi')).toBe('hi');
+    expect(langFor('/auth/password', 'ta')).toBe('ta');
+    expect(langFor('/me/today', 'kn')).toBe('kn');
+    expect(langFor('/auth/signup', 'hi')).toBe('en');
+    expect(langFor('/owner/today', 'hi')).toBe('en');
+    expect(langFor('/auth/login', 'fr')).toBe('en');
+    expect(langFor('/auth/login', undefined)).toBe('en');
+  });
+
+  it('a 401 ends the session everywhere except on the sign-in itself (a wrong password is not a sign-out)', () => {
+    expect(endsSession('/me/today', 401)).toBe(true);
+    expect(endsSession('/owner/month', 401)).toBe(true);
+    expect(endsSession('/auth/password', 401)).toBe(true);
+    expect(endsSession('/auth/login', 401)).toBe(false);
+    expect(endsSession('/me/today', 403)).toBe(false);
+    expect(endsSession('/me/today', 200)).toBe(false);
   });
 
   it('falls back to the server’s English, then to “couldn’t reach Roll Call”', () => {

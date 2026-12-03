@@ -26,7 +26,7 @@ export function LangSwitch() {
   const t = useT();
   return <>
     <div className="choices" role="group" aria-label={t('language')}>
-      {LANGS.map((l) => <button key={l.id} className="choice" lang={l.id} aria-pressed={t.lang === l.id} onClick={() => applyLang(l.id)}>{l.name}</button>)}
+      {LANGS.map((l) => <button key={l.id} type="button" className="choice" lang={l.id} aria-pressed={t.lang === l.id} onClick={() => applyLang(l.id)}>{l.name}</button>)}
     </div>
     {NEEDS_HUMAN_CHECK.includes(t.lang) && <p className="meta" style={{ margin: 0 }}>{t('draftNote')}</p>}
   </>;

@@ -177,6 +177,11 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   moved it. On the owner's Today, someone also on the "Still in" card gets a note on their main row ("on last night's
   shift", "no Out from last night", "still in from yesterday"), so the night watchman's "Not yet" doesn't read as a
   duplicate. 347 tests.
+- 4 Dec (night build, round 34): sign in and the first-password screen are in the staff member's language (picker on
+  the sign-in screen; owner sign-up stays English). Wrong password, too many tries, short password, "choose your
+  password first" and "sign in again" come back from the server with a code and show in Hindi, Kannada or Tamil. If
+  the session ends while the app is open (expired, or the owner reset the password), the app goes back to sign-in with
+  "You were signed out on this phone" instead of an error on every card. 354 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

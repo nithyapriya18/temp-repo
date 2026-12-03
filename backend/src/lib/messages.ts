@@ -7,6 +7,12 @@
 import type { NextFunction, Request, Response } from 'express';
 
 export const MESSAGES = {
+  // Sign in and session (the sign-in screen is shared, so these follow the language picked on the phone)
+  badLogin: 'That mobile number and password don’t match. Ask the owner to reset your password if you’ve forgotten it.',
+  tooManyTries: 'Too many tries. Wait 15 minutes and try again.',
+  passwordShort: 'Use at least 8 characters.',
+  signInAgain: 'Please sign in again.',
+  choosePasswordFirst: 'Choose your own password first.',
   // Punch
   noLocation: 'Your phone didn’t share a location. Allow location for this site and try again.',
   noShopLocation: 'The owner hasn’t set the shop location yet. Ask them to open Settings and set it.',

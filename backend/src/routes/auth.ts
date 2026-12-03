@@ -3,12 +3,15 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { checkPassword, endSession, hashPassword, need, startSession } from '../lib/auth.js';
 import { prisma } from '../lib/db.js';
+import { msg, withMessageCodes } from '../lib/messages.js';
 import { normaliseMobile } from '../lib/rules.js';
 
 export const auth = Router();
-const limiter = rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many tries. Wait 15 minutes and try again.' } });
+// Staff sign in here too: error answers carry a code, so the sign-in and password screens show them in the phone's language.
+auth.use(withMessageCodes);
+const limiter = rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeaders: true, legacyHeaders: false, message: { error: msg('tooManyTries') } });
 
-const password = z.string().min(8, 'Use at least 8 characters.').max(100);
+const password = z.string().min(8, msg('passwordShort')).max(100);
 
 auth.post('/signup', limiter, async (req, res) => {
   const body = z.object({ businessName: z.string().trim().min(2).max(80), name: z.string().trim().min(2).max(60), mobile: z.string(), password }).safeParse(req.body);
@@ -26,7 +29,7 @@ auth.post('/login', limiter, async (req, res) => {
   const mobile = normaliseMobile(String(req.body?.mobile ?? ''));
   const user = mobile ? await prisma.user.findUnique({ where: { mobile } }) : null;
   if (!user || !user.active || !(await checkPassword(String(req.body?.password ?? ''), user.passwordHash))) {
-    return res.status(401).json({ error: 'That mobile number and password don’t match. Ask the owner to reset your password if you’ve forgotten it.' });
+    return res.status(401).json({ error: msg('badLogin') });
   }
   await startSession(res, user);
   res.json({ ok: true, mustChangePassword: user.mustChangePassword });

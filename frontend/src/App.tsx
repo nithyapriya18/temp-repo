@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api } from './api';
+import { api, onSignedOut } from './api';
 import { ChangePassword, Welcome } from './screens/Auth';
 import { OwnerMonth, OwnerSalaries, OwnerSettings, OwnerStaff, OwnerToday } from './screens/Owner';
 import { OwnerClaims } from './screens/Claims';
@@ -34,6 +34,9 @@ export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const refresh = useCallback(() => api<Me>('/auth/me').then(setMe).catch(() => setMe({ user: null })), []);
   useEffect(() => { refresh(); }, [refresh]);
+  // A session that ends mid-use (expired, or the owner reset the password) goes back to sign-in with a note.
+  const [signedOut, setSignedOut] = useState(false);
+  useEffect(() => onSignedOut(() => { setSignedOut(true); setMe({ user: null }); }), []);
   const owner = me?.user?.role === 'Owner';
   const [tab, go] = useHash(owner ? 'today' : 'punch');
   // Salaries' "Fix them on Month" opens Month on the salary month, not the current one.
@@ -41,7 +44,7 @@ export function App() {
   const openMonth = (m: string) => { setMonthWanted(m); go('month'); };
 
   if (!me) return <div className="app"><div className="main"><p className="meta">Loading…</p></div></div>;
-  if (!me.user) return <Welcome onDone={refresh} />;
+  if (!me.user) return <Welcome signedOut={signedOut} onDone={() => { setSignedOut(false); refresh(); }} />;
   if (me.user.mustChangePassword) return <ChangePassword name={me.user.name} onDone={refresh} />;
 
   const manager = !owner && Boolean(me.user.manager);

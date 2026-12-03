@@ -56,6 +56,7 @@ h2 { margin: 0; font: 400 22px/1.2 var(--display); }
 .field span { font-size: 13px; color: var(--muted); }
 .field input, .field select { min-height: 50px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); padding: 0 14px; }
 .error { background: var(--bad-bg); color: var(--bad); border-radius: 14px; padding: 12px 14px; font-size: 14px; }
+.notice { background: var(--leave-bg); color: var(--leave); border-radius: 14px; padding: 12px 14px; font-size: 14px; }
 .okmsg { background: var(--good-bg); color: var(--good); border-radius: 14px; padding: 12px 14px; font-size: 14px; }
 .pill { border-radius: 999px; padding: 5px 11px; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .s-Present { background: var(--good-bg); color: var(--good); } .s-Late { background: var(--late-bg); color: var(--late); }

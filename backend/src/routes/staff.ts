@@ -15,9 +15,10 @@ import { isoDate } from '../lib/validate.js';
 import { msg, withMessageCodes } from '../lib/messages.js';
 
 export const staff = Router();
-staff.use(need('Staff'));
-// Error answers carry a code, so the staff app can show them in the person's language.
+// Error answers carry a code, so the staff app can show them in the person's language
+// (first, so "Please sign in again." from need() carries one too).
 staff.use(withMessageCodes);
+staff.use(need('Staff'));
 
 const ORDER = ['In', 'LunchOut', 'LunchIn', 'Out'] as const;
 
