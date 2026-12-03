@@ -192,6 +192,11 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   can add a paper and remove what they added. A manager sees none of it. Bank changes are logged with the last 4
   digits only. The Excel export gets the details and a "Staff papers" sheet. Demo: Ravi has an offer letter and a
   passbook photo; Kiran has no bank details yet. 372 tests.
+- 4 Dec (night build, round 37): clearing up after someone leaves. Mark as left now records the day and logs it;
+  the Staff list says "left 4 Dec 2026 · Still keeping 2 papers, bank details and contact and address". The person's
+  sheet offers "Remove papers and details" (two taps), allowed only once they have left: it deletes their papers and
+  clears the bank account, IFSC, emergency contact and address. Attendance and payslips stay. Owner only, logged
+  without the account number. Excel Staff sheet gets a "Left on" column. 377 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

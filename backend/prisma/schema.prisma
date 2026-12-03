@@ -94,6 +94,8 @@ model User {
   payType            String    @default("Monthly")
   joiningDate        String?
   active             Boolean   @default(true)
+  /// The day the owner marked them as left (YYYY-MM-DD); cleared when they are brought back.
+  leftOn             String?
   /// The shift this person works; null = the business's main shift. Deleting a shift moves its people back to the main one.
   shiftId            String?
   /// Left out of PF / ESI even when the business has it on (e.g. not enrolled).

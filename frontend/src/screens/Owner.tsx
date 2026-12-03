@@ -308,7 +308,15 @@ export function OwnerSalaries({ openMonth }: { openMonth?: (month: string) => vo
 type PayType = 'Monthly' | 'Daily' | 'Hourly';
 /** "₹700 a day"; a monthly salary is just the amount. */
 const payLabel = (minor: number, t: PayType | undefined) => `${rupees(minor)}${t === 'Daily' ? ' a day' : t === 'Hourly' ? ' an hour' : ''}`;
-interface StaffRow { id: string; name: string; mobile: string; designation: string | null; monthlySalaryMinor: number | null; payType?: PayType; joiningDate: string | null; active: boolean; mustChangePassword: boolean; shiftId: string | null; shiftName: string | null;
+/** What Roll Call still keeps about someone who has left: "3 papers, bank details and contact" (empty when nothing). */
+function keptAfterLeaving(p: { documents?: number; bankAccount?: string | null; bankIfsc?: string | null; emergencyName?: string | null; emergencyMobile?: string | null; address?: string | null }): string {
+  const parts = [p.documents ? `${p.documents} paper${p.documents === 1 ? '' : 's'}` : '', p.bankAccount || p.bankIfsc ? 'bank details' : '',
+    p.emergencyName || p.emergencyMobile || p.address ? 'contact and address' : ''].filter(Boolean);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] ?? '';
+}
+const leftDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+
+interface StaffRow { id: string; name: string; mobile: string; designation: string | null; monthlySalaryMinor: number | null; payType?: PayType; joiningDate: string | null; active: boolean; leftOn?: string | null; mustChangePassword: boolean; shiftId: string | null; shiftName: string | null;
   noPf?: boolean; noEsi?: boolean; allowances?: { name: string; amountMinor: number }[]; manager?: boolean;
   /** Profile details and how many papers are on file (owner only). */
   emergencyName?: string | null; emergencyMobile?: string | null; address?: string | null; bankAccount?: string | null; bankIfsc?: string | null; documents?: number }
@@ -327,7 +335,8 @@ export function OwnerStaff() {
     {data.people.length === 0 && <p className="meta">Nobody yet. Add each person with their mobile number; they sign in on their own phone.</p>}
     {data.people.map((p) => (
       <button key={p.id} className="card row" style={{ textAlign: 'left', opacity: p.active ? 1 : .55 }} onClick={() => setEditing(p)}>
-        <div className="grow"><div style={{ fontWeight: 600 }}>{p.name}</div><div className="meta">{p.manager ? 'Manager · ' : ''}{p.designation ?? 'No role'}{p.shiftName ? ` · ${p.shiftName}` : ''} · {p.mobile}{p.mustChangePassword ? ' · hasn’t signed in yet' : ''}{p.active ? '' : ' · left'}</div>
+        <div className="grow"><div style={{ fontWeight: 600 }}>{p.name}</div><div className="meta">{p.manager ? 'Manager · ' : ''}{p.designation ?? 'No role'}{p.shiftName ? ` · ${p.shiftName}` : ''} · {p.mobile}{p.mustChangePassword ? ' · hasn’t signed in yet' : ''}{p.active ? '' : p.leftOn ? ` · left ${leftDate(p.leftOn)}` : ' · left'}</div>
+          {!p.active && keptAfterLeaving(p) ? <div className="meta" style={{ fontSize: 13 }}>Still keeping {keptAfterLeaving(p)}</div> : null}
           {p.active && (p.documents || (p.monthlySalaryMinor != null && !p.bankAccount)) ? <div className="meta" style={{ fontSize: 13 }}>{[p.documents ? `${p.documents} paper${p.documents === 1 ? '' : 's'}` : '', p.monthlySalaryMinor != null && !p.bankAccount ? 'no bank details' : ''].filter(Boolean).join(' · ')}</div> : null}</div>
         <span className="num" style={{ textAlign: 'right' }}>{p.monthlySalaryMinor != null ? payLabel(p.monthlySalaryMinor, p.payType) : 'No salary'}
           {p.allowances?.length ? <div className="meta">+{rupees(p.allowances.reduce((s, a) => s + a.amountMinor, 0))} allowances</div> : null}</span>
@@ -377,8 +386,22 @@ function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: St
   };
   const reset = async () => { try { const r = await api<{ tempPassword: string }>(`/owner/staff/${person!.id}/reset-password`, {}); onSaved({ name: person!.name, mobile: person!.mobile, tempPassword: r.tempPassword }); } catch (err) { setError((err as Error).message); } };
   const toggle = async () => { try { await api(`/owner/staff/${person!.id}`, { active: !person!.active }, 'PATCH'); onSaved(); } catch (err) { setError((err as Error).message); } };
+  // Someone who has left: offer to remove their papers and personal details (two taps; attendance and payslips stay).
+  const kept = person && !person.active ? keptAfterLeaving(person) : '';
+  const [confirmClear, setConfirmClear] = useState(false);
+  const clearPersonal = async () => { try { await api(`/owner/staff/${person!.id}/clear-personal`, {}); onSaved(); } catch (err) { setError((err as Error).message); } };
   return (
     <Sheet title={person ? person.name : 'Add a person'} onClose={onClose}>
+      {kept && <div className="card stack" role="region" aria-label="Kept after leaving" style={{ gap: 8 }}>
+        <div style={{ fontWeight: 600 }}>{person!.name.split(' ')[0]} left{person!.leftOn ? ` on ${leftDate(person!.leftOn)}` : ''}</div>
+        <p className="meta" style={{ margin: 0 }}>Roll Call still keeps their {kept}. Once the last salary is paid, you don’t need these. Remove them so a copy of their ID isn’t lying around. Attendance and payslips stay.</p>
+        {confirmClear
+          ? <div className="row" style={{ gap: 8 }}>
+              <button type="button" className="btn grow" onClick={clearPersonal}>Yes, remove for good</button>
+              <button type="button" className="btn soft" onClick={() => setConfirmClear(false)}>Keep</button>
+            </div>
+          : <button type="button" className="btn soft" onClick={() => setConfirmClear(true)}>Remove papers and details</button>}
+      </div>}
       <form className="stack" onSubmit={save}>
         <label className="field"><span>Name</span><input id="staffName" value={f.name} onChange={set('name')} required /></label>
         <label className="field"><span>Mobile number (they sign in with it)</span><input id="staffMobile" value={f.mobile} onChange={set('mobile')} inputMode="tel" required /></label>

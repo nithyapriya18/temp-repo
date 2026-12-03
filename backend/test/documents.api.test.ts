@@ -201,7 +201,7 @@ describe('staff profiles and papers (demo shop)', () => {
     await wb.xlsx.load(Buffer.from(await xlsx.arrayBuffer()) as unknown as ArrayBuffer);
     const staff = wb.getWorksheet('Staff')!;
     const head = (staff.getRow(1).values as unknown[]).slice(1);
-    expect(head.slice(12)).toEqual(['Paid by', 'Bank account', 'IFSC', 'Emergency contact', 'Emergency mobile', 'Address', 'Papers on file']);
+    expect(head.slice(12)).toEqual(['Paid by', 'Bank account', 'IFSC', 'Emergency contact', 'Emergency mobile', 'Address', 'Papers on file', 'Left on']);
     const raviRow = staff.getRows(2, staff.rowCount - 1)!.find((r) => r.getCell(1).value === 'Ravi Kumar')!;
     expect(raviRow.getCell(14).value).toBe('321098765432');
     expect(raviRow.getCell(15).value).toBe('SBIN0040411');

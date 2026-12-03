@@ -246,7 +246,7 @@ owner.get('/staff', async (req, res) => {
     listShifts(req.user!.businessId), business(req.user!.businessId),
     prisma.staffDocument.groupBy({ by: ['userId'], where: { businessId: req.user!.businessId }, _count: { _all: true } })]);
   const docsOf = new Map(docCounts.map((c) => [c.userId, c._count._all]));
-  const team = people.map((p) => ({ id: p.id, name: p.name, mobile: p.mobile, designation: p.designation, joiningDate: p.joiningDate, active: p.active, manager: p.isManager,
+  const team = people.map((p) => ({ id: p.id, name: p.name, mobile: p.mobile, designation: p.designation, joiningDate: p.joiningDate, active: p.active, leftOn: p.leftOn, manager: p.isManager,
     shiftId: p.shiftId, shiftName: shifts.find((s) => s.id === p.shiftId)?.name ?? null }));
   // A manager sees who is on the team (to record leave), never anyone's pay.
   if (req.user!.role !== 'Owner') return res.json({ shifts: shifts.map((s) => ({ id: s.id, name: s.name, hours: shiftHoursText(s) })), people: team });
@@ -291,9 +291,13 @@ owner.patch('/staff/:id', async (req, res) => {
   if (bad) return res.status(400).json({ error: bad });
   const profile = cleanProfile(body.data);
   if ('error' in profile) return res.status(400).json({ error: profile.error });
+  const leaving = body.data.active === false && u.active;
+  const back = body.data.active === true && !u.active;
   await prisma.user.update({ where: { id: u.id }, data: { ...profile.data, name: body.data.name, mobile: mobile ?? undefined, designation: body.data.designation, joiningDate: body.data.joiningDate, active: body.data.active,
     monthlySalaryMinor: body.data.monthlySalaryRupees != null ? body.data.monthlySalaryRupees * 100 : undefined, payType: body.data.payType, shiftId: body.data.shiftId,
     noPf: body.data.noPf, noEsi: body.data.noEsi, allowances: toAllowances(body.data.allowances), isManager: body.data.manager,
+    // The day they left is kept (for the "still kept" reminder); bringing them back clears it.
+    leftOn: leaving ? todayIst() : back ? null : undefined,
     sessionVersion: body.data.active === false ? { increment: 1 } : undefined } });
   // A shift change is called out: it moves late and overtime for every day not yet on a saved payslip.
   const shiftChange = body.data.shiftId !== undefined && body.data.shiftId !== u.shiftId
@@ -315,8 +319,27 @@ owner.patch('/staff/:id', async (req, res) => {
   const newIfsc = p.bankIfsc !== undefined ? p.bankIfsc : u.bankIfsc;
   const bankChange = newAccount !== u.bankAccount || newIfsc !== u.bankIfsc ? ` (bank → ${newAccount ? maskAccount(newAccount) : 'none'}${newIfsc ? ` ${newIfsc}` : ''})` : '';
   const detailsChange = (['emergencyName', 'emergencyMobile', 'address'] as const).some((k) => p[k] !== undefined && p[k] !== u[k]) ? ' (details)' : '';
-  await audit(u.businessId, req.user!.id, 'staff.edit', `${u.name}${payChange}${shiftChange}${statutory}${allowanceChange}${managerChange}${bankChange}${detailsChange}`);
+  const leftChange = leaving ? ' (marked as left)' : back ? ' (brought back)' : '';
+  await audit(u.businessId, req.user!.id, 'staff.edit', `${u.name}${leftChange}${payChange}${shiftChange}${statutory}${allowanceChange}${managerChange}${bankChange}${detailsChange}`);
   res.json({ ok: true });
+});
+
+// Once someone has left, the owner removes what Roll Call keeps about them that isn't needed any more:
+// copies of their papers, the bank account, emergency contact and address. Attendance and payslips stay (they are records).
+// Only for people marked as left, so a slip on the wrong person's sheet can't wipe someone still working.
+owner.post('/staff/:id/clear-personal', async (req, res) => {
+  const u = await prisma.user.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId, role: 'Staff' } });
+  if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
+  if (u.active) return res.status(409).json({ error: `${u.name} still works here. Mark them as left first.` });
+  const hadBank = Boolean(u.bankAccount || u.bankIfsc);
+  const hadDetails = Boolean(u.emergencyName || u.emergencyMobile || u.address);
+  const [removed] = await prisma.$transaction([
+    prisma.staffDocument.deleteMany({ where: { userId: u.id, businessId: u.businessId } }),
+    prisma.user.update({ where: { id: u.id }, data: { bankAccount: null, bankIfsc: null, emergencyName: null, emergencyMobile: null, address: null } }),
+  ]);
+  const what = [removed.count ? `${removed.count} paper${removed.count === 1 ? '' : 's'} removed` : '', hadBank ? 'bank details cleared' : '', hadDetails ? 'contact and address cleared' : ''].filter(Boolean);
+  await audit(u.businessId, req.user!.id, 'staff.clear', `${u.name} (${what.length ? what.join(', ') : 'nothing was kept'})`);
+  res.json({ removedPapers: removed.count, clearedBank: hadBank, clearedDetails: hadDetails });
 });
 
 // ---- Staff documents (owner only: a manager never sees anyone's ID or bank papers) ----

@@ -39,13 +39,13 @@ export async function exportWorkbook(res: Response, b: Business) {
   const docCount = new Map<string, number>();
   for (const d of docs) docCount.set(d.userId, (docCount.get(d.userId) ?? 0) + 1);
   sheet('Staff', ['Name', 'Mobile', 'Role', 'Designation', 'Pay (Rs)', 'Joined', 'Active', 'Shift', 'PF', 'ESI', 'Allowances a month (Rs)', 'Allowances', 'Paid by',
-    'Bank account', 'IFSC', 'Emergency contact', 'Emergency mobile', 'Address', 'Papers on file'],
+    'Bank account', 'IFSC', 'Emergency contact', 'Emergency mobile', 'Address', 'Papers on file', 'Left on'],
     users.map((u) => { const al = allowanceList(u.allowances);
       return [u.name, u.mobile, u.role === 'Staff' && u.isManager ? 'Manager' : u.role, u.designation ?? '', u.monthlySalaryMinor != null ? u.monthlySalaryMinor / 100 : '', u.joiningDate ?? '', u.active ? 'Yes' : 'No', u.role === 'Staff' ? shiftName(u.shiftId) : '',
         takes(b.pfEnabled, u.noPf, u), takes(b.esiEnabled, u.noEsi, u), al.reduce((s, a) => s + a.amountMinor, 0) / 100, al.map((a) => `${a.name} ${a.amountMinor / 100}`).join(', '),
         u.role !== 'Staff' || u.monthlySalaryMinor == null ? '' : PAY_WORDS[asPayType(u.payType)],
         // Text, so Excel keeps an account number's leading zeros and doesn't turn it into 1.23E+11.
-        u.bankAccount ?? '', u.bankIfsc ?? '', u.emergencyName ?? '', u.emergencyMobile ?? '', u.address ?? '', u.role === 'Staff' ? docCount.get(u.id) ?? 0 : '']; }));
+        u.bankAccount ?? '', u.bankIfsc ?? '', u.emergencyName ?? '', u.emergencyMobile ?? '', u.address ?? '', u.role === 'Staff' ? docCount.get(u.id) ?? 0 : '', u.leftOn ?? '']; }));
   sheet('Staff papers', ['Name', 'Paper', 'Label', 'File', 'Size (KB)', 'Added by', 'Added on'],
     docs.map((d) => [name.get(d.userId), DOC_KIND_TEXT[d.kind as DocKind] ?? d.kind, d.label ?? '', d.fileType === 'application/pdf' ? 'PDF' : 'Photo', Math.max(1, Math.round(d.sizeBytes / 1024)),
       name.get(d.uploadedByUserId) ?? '', d.createdAt.toISOString().slice(0, 10)]));
