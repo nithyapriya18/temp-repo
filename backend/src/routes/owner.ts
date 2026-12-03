@@ -15,7 +15,7 @@ import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveV
 import { addMinutes, allowanceList, asPayType, PAY_TYPES, payText, type PayType, hoursText, MAX_ALLOWANCES, type Allowance, leaveRangeProblem, MAIN_SHIFT_NAME, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, shiftHoursText, shiftProblem, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendRegister } from '../lib/register.js';
 import { reportMonths, sendReport } from '../lib/reports.js';
-import { business, ClaimsChanged, dayBoard, listShifts, monthDays, registerRows, releasePayslips, salaries } from '../lib/service.js';
+import { business, ClaimsChanged, dayBoard, listShifts, monthDays, registerRows, releasePayslips } from '../lib/service.js';
 import { isoDate, isoMonth } from '../lib/validate.js';
 
 export const owner = Router();
