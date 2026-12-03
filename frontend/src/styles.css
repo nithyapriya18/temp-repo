@@ -54,6 +54,8 @@ h2 { margin: 0; font: 700 18px/1.2 var(--display); }
 .s-Present { background: var(--good-bg); color: var(--good); } .s-Late { background: var(--late-bg); color: var(--late); }
 .s-Leave { background: var(--leave-bg); color: var(--leave); } .s-Absent, .s-NotYet { background: var(--bad-bg); color: var(--bad); }
 .s-Off { background: var(--chip); color: var(--muted); }
+/* A holiday is a day off like the weekly off, set apart by a dashed edge so it reads differently from Off in both themes. */
+.s-Holiday { background: var(--chip); color: var(--ink); outline: 1.5px dashed var(--muted); outline-offset: -3px; }
 
 .tabs { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line);
   padding: 6px max(8px, env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px)); }

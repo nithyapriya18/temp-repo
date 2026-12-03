@@ -10,8 +10,9 @@ import { advanceView } from '../lib/advances.js';
 import { invoiceAmounts, invoiceDates, invoiceView, isValidGstin, PAY_METHODS, PLAN, refreshUnpaidBuyer, SELLER, staffTracked, syncInvoices } from '../lib/billing.js';
 import { sendInvoice } from '../lib/invoice.js';
 import { claimListSelect, claimView, payMonthFor, sendPhoto } from '../lib/claims.js';
+import { holidayMap, savedMonths } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveView, overBalance, writeLeaveMarks } from '../lib/leaves.js';
-import { addMinutes, leaveRangeProblem, MARKS, nextMonth, normaliseMobile, rupees, timeNowIst, todayIst } from '../lib/rules.js';
+import { addMinutes, leaveRangeProblem, MARKS, nationalHolidays, nextMonth, normaliseMobile, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { business, dayBoard, monthDays, salaries } from '../lib/service.js';
 import { isoDate, isoMonth } from '../lib/validate.js';
 
@@ -21,7 +22,57 @@ owner.use(need('Owner'));
 owner.get('/today', async (req, res) => {
   const date = isoDate.safeParse(req.query.date).data ?? todayIst();
   const b = await business(req.user!.businessId);
-  res.json({ date, today: todayIst(), now: timeNowIst(), shiftStart: b.shiftStart, lateAfter: addMinutes(b.shiftStart, b.graceMinutes), people: await dayBoard(b, date) });
+  const holiday = (await holidayMap(b.id, date, date)).get(date) ?? null;
+  res.json({ date, today: todayIst(), now: timeNowIst(), shiftStart: b.shiftStart, lateAfter: addMinutes(b.shiftStart, b.graceMinutes), holiday, people: await dayBoard(b, date) });
+});
+
+// ---- Holidays (the whole shop is shut: paid like the weekly off, never a leave day) ----
+const holidayYear = (q: unknown) => (typeof q === 'string' && /^(19|20)\d\d$/.test(q) ? q : todayIst().slice(0, 4));
+
+owner.get('/holidays', async (req, res) => {
+  const year = holidayYear(req.query.year);
+  const list = await prisma.holiday.findMany({ where: { businessId: req.user!.businessId, date: { gte: `${year}-01-01`, lte: `${year}-12-31` } }, orderBy: { date: 'asc' } });
+  const locked = await savedMonths(req.user!.businessId, [...new Set(list.map((h) => h.date.slice(0, 7)))]);
+  const have = new Set(list.map((h) => h.date));
+  res.json({ year, today: todayIst(), holidays: list.map((h) => ({ id: h.id, date: h.date, name: h.name, locked: locked.has(h.date.slice(0, 7)) })),
+    nationalMissing: nationalHolidays(year).filter((h) => !have.has(h.date)) });
+});
+
+/** Adds holidays the shop doesn't have yet. Months with a saved payslip are refused, so saved pay never changes. */
+async function addHolidays(businessId: string, byUserId: string, list: { date: string; name: string }[]) {
+  const locked = await savedMonths(businessId, [...new Set(list.map((h) => h.date.slice(0, 7)))]);
+  const open = list.filter((h) => !locked.has(h.date.slice(0, 7)));
+  const made = await prisma.holiday.createMany({ data: open.map((h) => ({ businessId, date: h.date, name: h.name })), skipDuplicates: true });
+  if (made.count) await audit(businessId, byUserId, 'holiday.add', open.map((h) => `${h.date} ${h.name}`).join('; '));
+  // Leave already approved on those days stays as leave (the mark wins), so the owner is told who it is.
+  const onLeave = open.length ? await prisma.dayMark.count({ where: { businessId, status: 'Leave', date: { in: open.map((h) => h.date) } } }) : 0;
+  return { added: made.count, lockedMonths: [...locked], onLeave };
+}
+
+owner.post('/holidays', async (req, res) => {
+  const body = z.object({ date: isoDate, name: z.string().trim().min(2).max(40) }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Pick the date and give the holiday a name, like Diwali.' });
+  const { businessId } = req.user!;
+  if (await prisma.holiday.findUnique({ where: { businessId_date: { businessId, date: body.data.date } } })) return res.status(409).json({ error: 'There is already a holiday on that day.' });
+  const r = await addHolidays(businessId, req.user!.id, [body.data]);
+  if (r.lockedMonths.length) return res.status(409).json({ error: `Payslips for ${r.lockedMonths[0]} are already saved, so holidays in that month can’t change.` });
+  if (!r.added) return res.status(409).json({ error: 'There is already a holiday on that day.' });
+  res.status(201).json(r);
+});
+
+owner.post('/holidays/national', async (req, res) => {
+  const year = holidayYear(req.body?.year);
+  const r = await addHolidays(req.user!.businessId, req.user!.id, nationalHolidays(year));
+  res.json(r);
+});
+
+owner.delete('/holidays/:id', async (req, res) => {
+  const h = await prisma.holiday.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId } });
+  if (!h) return res.status(404).json({ error: 'That holiday isn’t there any more.' });
+  if ((await savedMonths(h.businessId, [h.date.slice(0, 7)])).size) return res.status(409).json({ error: `Payslips for ${h.date.slice(0, 7)} are already saved, so holidays in that month can’t change.` });
+  await prisma.holiday.delete({ where: { id: h.id } });
+  await audit(h.businessId, req.user!.id, 'holiday.remove', `${h.date} ${h.name}`);
+  res.json({ ok: true });
 });
 
 owner.post('/marks', async (req, res) => {
@@ -284,6 +335,8 @@ owner.get('/leaves', async (req, res) => {
   const views = list.map(leaveView);
   res.json({
     today,
+    // So the record sheet can count working days the way the server will (holidays aren't leave days).
+    holidays: [...(await holidayMap(b.id, `${today.slice(0, 4)}-01-01`, `${Number(today.slice(0, 4)) + 1}-12-31`)).keys()],
     requests: views.filter((l) => l.status === 'Requested').sort((x, y) => x.fromDate.localeCompare(y.fromDate)),
     onLeaveToday: views.filter((l) => l.status === 'Approved' && l.fromDate <= today && l.toDate >= today),
     upcoming: views.filter((l) => l.status === 'Approved' && l.fromDate > today).sort((x, y) => x.fromDate.localeCompare(y.fromDate)),

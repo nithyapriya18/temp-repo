@@ -5,9 +5,10 @@ import { copy, Icon, Sheet, ThemeSwitch } from '../ui';
 import { OwnerAdvances } from './Advances';
 import { OwnerBilling } from './Billing';
 import { OwnerClaims } from './Claims';
+import { HolidaysCard } from './Holidays';
 import { LeaveTypesCard, OwnerLeaves } from './Leaves';
 
-type Status = 'Present' | 'Late' | 'Leave' | 'Absent' | 'Off' | 'NotYet';
+type Status = 'Present' | 'Late' | 'Leave' | 'Absent' | 'Off' | 'Holiday' | 'NotYet';
 interface Person { id: string; name: string; designation: string | null; mobile: string; timeIn: string | null; lateReason: string | null; status: Status; markedByOwner: boolean; note: string | null; punches: Record<string, string> }
 
 const shiftDate = (iso: string, days: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
@@ -41,7 +42,7 @@ function MarkSheet({ person, date, onClose, onSaved }: { person: Person; date: s
 
 export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
   const [date, setDate] = useState<string | null>(null);
-  const { data, error, load } = useLoad<{ date: string; today: string; now: string; shiftStart: string; lateAfter: string; people: Person[] }>(`/owner/today${date ? `?date=${date}` : ''}`);
+  const { data, error, load } = useLoad<{ date: string; today: string; now: string; shiftStart: string; lateAfter: string; holiday: string | null; people: Person[] }>(`/owner/today${date ? `?date=${date}` : ''}`);
   const [open, setOpen] = useState<Person | null>(null);
   if (error) return <div className="error">{error}</div>;
   if (!data) return <p className="meta">Loading…</p>;
@@ -60,6 +61,7 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
       </div>
     </div>
     {!b.hasLocation && <div className="error">Set your shop’s location so staff can punch in. <button className="link" style={{ color: 'inherit' }} onClick={() => go('settings')}>Open Settings</button></div>}
+    {data.holiday && <div className="card row" style={{ padding: 12 }}><span className="pill s-Holiday">Holiday</span><div className="grow"><div style={{ fontWeight: 600 }}>{data.holiday}</div><div className="meta">The shop is shut. Nobody is marked absent, and pay isn’t cut.</div></div></div>}
     {data.people.length === 0 && <div className="card stack"><h2>Add your staff</h2><p className="meta" style={{ margin: 0 }}>Each person signs in on their own phone with their mobile number.</p><button className="btn" onClick={() => go('staff')}>Add staff</button></div>}
 
     {isToday && pastCutoff && missing.length > 0 && (
@@ -99,10 +101,11 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
 
 export function OwnerMonth() {
   const [month, setMonth] = useState<string | null>(null);
-  const { data, error } = useLoad<{ month: string; people: { id: string; name: string; days: { date: string; status: Status }[] }[] }>(`/owner/month${month ? `?month=${month}` : ''}`);
+  const { data, error } = useLoad<{ month: string; people: { id: string; name: string; days: { date: string; status: Status; holiday?: string }[] }[] }>(`/owner/month${month ? `?month=${month}` : ''}`);
   if (error) return <div className="error">{error}</div>;
   if (!data) return <p className="meta">Loading…</p>;
   const days = data.people[0]?.days ?? [];
+  const holidays = [...new Map(data.people.flatMap((p) => p.days).filter((d) => d.holiday).map((d) => [d.date, d.holiday!])).entries()].sort();
   return <>
     <div className="top">
       <h1>{monthName(data.month)}</h1>
@@ -112,8 +115,9 @@ export function OwnerMonth() {
       </div>
     </div>
     <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
-      {(['Present', 'Late', 'Leave', 'Absent', 'Off'] as const).map((s) => <span key={s} className={`pill s-${s}`}>{LABEL[s]}</span>)}
+      {(['Present', 'Late', 'Leave', 'Absent', 'Off', 'Holiday'] as const).map((s) => <span key={s} className={`pill s-${s}`}>{LABEL[s]}</span>)}
     </div>
+    {holidays.length > 0 && <p className="meta" style={{ margin: 0 }}>Holidays: {holidays.map(([d, n]) => `${Number(d.slice(8))} ${n}`).join(' · ')}</p>}
     <div className="card grid-wrap" style={{ padding: 10 }}>
       <table className="mgrid">
         <thead><tr><th />{days.map((d) => <th key={d.date}>{Number(d.date.slice(8))}</th>)}<th>Days</th></tr></thead>
@@ -121,7 +125,7 @@ export function OwnerMonth() {
           {data.people.map((p) => (
             <tr key={p.id}>
               <td className="n">{p.name.split(' ')[0]}</td>
-              {p.days.map((d) => <td key={d.date} className={`d s-${d.status === 'NotYet' ? 'Off' : d.status}`} title={`${p.name}, ${d.date}: ${LABEL[d.status]}`} />)}
+              {p.days.map((d) => <td key={d.date} className={`d s-${d.status === 'NotYet' ? 'Off' : d.status}`} title={`${p.name}, ${d.date}: ${LABEL[d.status]}${d.holiday ? ` (${d.holiday})` : ''}`} />)}
               <td className="num" style={{ paddingLeft: 6 }}>{p.days.filter((d) => d.status === 'Present' || d.status === 'Late').length}</td>
             </tr>
           ))}
@@ -293,6 +297,7 @@ export function OwnerSettings({ me, onSaved }: { me: Me; onSaved: () => void }) 
       <button className="btn">Save</button>
     </form>
     <LeaveTypesCard />
+    <HolidaysCard />
     <OwnerBilling />
     <div className="card stack">
       <h2>Look</h2>

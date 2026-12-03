@@ -1,6 +1,7 @@
 // Leaves: types and allowances, balances, and turning approved leave into day marks. The maths lives in rules.ts.
 import type { Business, LeaveRequest, LeaveType, Prisma } from '@prisma/client';
 import { prisma } from './db.js';
+import { holidaySet } from './holidays.js';
 import { DEFAULT_LEAVE_TYPES, leaveLeft, leaveWorkingDays, monthsOf, rangesOverlap } from './rules.js';
 
 /** Every business gets Casual (its old yearly paid leave), Sick and Unpaid the first time leave is used. */
@@ -55,7 +56,7 @@ export class LeaveError extends Error { constructor(public status: number, messa
 export async function checkLeave(b: Business, user: { id: string; name: string; joiningDate: string | null }, typeId: string, from: string, to: string, ignoreId?: string) {
   const type = await prisma.leaveType.findFirst({ where: { id: typeId, businessId: b.id, active: true } });
   if (!type) throw new LeaveError(404, 'Pick a leave type.');
-  const dates = leaveWorkingDays(from, to, b.weeklyOff, user.joiningDate);
+  const dates = leaveWorkingDays(from, to, b.weeklyOff, user.joiningDate, await holidaySet(b.id, from, to));
   const clash = await prisma.leaveRequest.findMany({ where: { userId: user.id, status: { in: ['Requested', 'Approved'] }, id: ignoreId ? { not: ignoreId } : undefined } });
   const hit = clash.find((c) => rangesOverlap(from, to, c.fromDate, c.toDate));
   if (hit) throw new LeaveError(409, `${hit.status === 'Approved' ? 'Leave is already approved' : 'A leave request is already waiting'} for ${hit.fromDate === hit.toDate ? hit.fromDate : `${hit.fromDate} to ${hit.toDate}`}.`);

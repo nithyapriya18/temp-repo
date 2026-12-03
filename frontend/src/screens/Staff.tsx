@@ -7,7 +7,8 @@ import { StaffClaims } from './Claims';
 import { StaffLeaves } from './Leaves';
 
 interface Today { date: string; now: string; shiftStart: string; graceMinutes: number; radiusMeters: number; hasLocation: boolean; businessName: string;
-  punches: Record<string, { time: string; distance: number | null }>; next: 'In' | 'LunchOut' | 'LunchIn' | 'Out' | null; mark: string | null }
+  punches: Record<string, { time: string; distance: number | null }>; next: 'In' | 'LunchOut' | 'LunchIn' | 'Out' | null; mark: string | null;
+  holiday: string | null; nextHoliday: { date: string; name: string } | null }
 
 const STEP: Record<string, { title: string; button: string; done: string }> = {
   In: { title: 'Punch in', button: 'Punch in', done: 'In' },
@@ -54,7 +55,7 @@ export function StaffHome({ me }: { me: Me }) {
     <div className="punch-wrap">
       <div className="meta">Hello {first}</div>
       <div className="clock">{now}</div>
-      <div className="meta" style={{ fontSize: 15 }}>{offToday ? `You’re marked ${LABEL[t.mark!].toLowerCase()} today` : inTime ? `In since ${short(inTime)}` : lateLine}</div>
+      <div className="meta" style={{ fontSize: 15 }}>{offToday ? `You’re marked ${LABEL[t.mark!].toLowerCase()} today` : inTime ? `In since ${short(inTime)}` : t.holiday ? `Holiday today: ${t.holiday}. Working anyway? Punch in as usual.` : lateLine}</div>
       {!offToday && (
         <div className="ring">
           <button className={`big${t.next ? '' : ' done'}`} disabled={busy || !t.next || !t.hasLocation} onClick={() => (t.next === 'In' ? punch() : setConfirm(true))}>
@@ -67,6 +68,7 @@ export function StaffHome({ me }: { me: Me }) {
       {error && <div className="error" role="alert">{error}</div>}
       <div className="place"><Icon name="pin" size={16} /><span>{inTime && t.punches.In.distance != null ? `Punched in ${t.punches.In.distance} m from the shop` : `Punch within ${t.radiusMeters} m of the shop`}</span></div>
       <div className="meta">Location is checked only when you tap. It is never tracked after.</div>
+      {t.nextHoliday && <div className="row" style={{ gap: 8 }}><span className="pill s-Holiday">Next holiday</span><span className="meta">{t.nextHoliday.name}, {dayName(t.nextHoliday.date)}</span></div>}
     </div>
 
     <div className="card stack" style={{ gap: 0 }}>

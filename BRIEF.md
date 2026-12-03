@@ -66,6 +66,11 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   month. Invoice PDF becomes the receipt once the owner marks it paid (UPI/bank/cash/cheque, date, reference;
   undo allowed). Owner's GSTIN (checksum checked) and address go on unpaid invoices. Excel has a "Roll Call
   invoices" sheet. Demo: last month's ₹392 invoice waiting. `npm run dev` now runs `prisma generate` too. 113 tests.
+- 3 Dec (night build, round 10): holidays per business (Settings → Holidays). A holiday is a paid day off like the
+  weekly off: nobody shows absent, it drops out of working days for salary, and leave skips it. "Add Republic Day,
+  Independence Day, Gandhi Jayanti" in one tap; festivals are added by hand (their dates move). Today, the month
+  grid and staff My day show it. Locked once that month's payslips are saved. Excel "Holidays" sheet. Demo: one
+  last month, one coming up. 131 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

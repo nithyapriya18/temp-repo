@@ -1,7 +1,7 @@
 // Pure rules: dates, lateness, day status, pay. No database here, so all of it is unit-tested.
 // Pay maths carried over from Montessori Management's payroll (Studio NPV, Nov 2026).
 
-export type DayStatus = 'Present' | 'Late' | 'Leave' | 'Absent' | 'Off' | 'NotYet';
+export type DayStatus = 'Present' | 'Late' | 'Leave' | 'Absent' | 'Off' | 'Holiday' | 'NotYet';
 export const MARKS = ['Present', 'Late', 'Leave', 'Absent', 'Off'] as const;
 
 const IST = 'Asia/Kolkata';
@@ -44,12 +44,18 @@ export interface DayInput {
   graceMinutes: number;
   timeIn?: string | null;
   mark?: string | null;
+  /** The business has a holiday on this date. */
+  holiday?: boolean;
 }
 
-/** The owner's mark wins; otherwise the punch decides; otherwise the calendar does. */
+/**
+ * The owner's mark wins; otherwise the punch decides; otherwise the calendar does (a business holiday, then the
+ * weekly off). Someone who punches in on a holiday shows as Present or Late, so holiday work stays visible.
+ */
 export function dayStatus(d: DayInput): DayStatus {
   if (d.mark) return d.mark as DayStatus;
   if (d.timeIn) return isLate(d.timeIn, d.shiftStart, d.graceMinutes) ? 'Late' : 'Present';
+  if (d.holiday) return 'Holiday';
   if (weekday(d.date) === d.weeklyOff) return 'Off';
   if (d.date < d.today) return 'Absent';
   return 'NotYet';
@@ -74,12 +80,13 @@ export interface PayInput {
 }
 
 /**
- * Salary for the month. Working days are every day except the weekly off. A day counts as paid when the person
+ * Salary for the month. Working days are every day except the weekly off and business holidays (both are paid
+ * days off, so a holiday never lowers pay). A day counts as paid when the person
  * was present, late, on paid leave, or it is still to come (for "earned so far", use upTo). Absent days and leave
  * beyond the yearly allowance are unpaid.
  */
 export function computePay(input: PayInput, upTo?: string) {
-  const working = input.days.filter((d) => d.status !== 'Off');
+  const working = input.days.filter((d) => d.status !== 'Off' && d.status !== 'Holiday');
   const counted = working.filter((d) => !input.joiningDate || d.date >= input.joiningDate);
   const pools: Record<string, number> = { ...(input.leaveLeftByType ?? {}) };
   let defaultLeft = input.paidLeaveLeft;
@@ -186,11 +193,11 @@ export const addDays = (date: string, n: number) => {
   return d.toISOString().slice(0, 10);
 };
 
-/** The working days from `from` to `to` (both included), skipping the weekly off and days before joining. */
-export function leaveWorkingDays(from: string, to: string, weeklyOff: number, joiningDate?: string | null): string[] {
+/** The working days from `from` to `to` (both included), skipping the weekly off, business holidays and days before joining. */
+export function leaveWorkingDays(from: string, to: string, weeklyOff: number, joiningDate?: string | null, holidays?: ReadonlySet<string>): string[] {
   const out: string[] = [];
   for (let d = from; d <= to && out.length < 400; d = addDays(d, 1)) {
-    if (weekday(d) === weeklyOff) continue;
+    if (weekday(d) === weeklyOff || holidays?.has(d)) continue;
     if (joiningDate && d < joiningDate) continue;
     out.push(d);
   }
@@ -202,7 +209,7 @@ export function leaveRangeProblem(from: string, to: string, workingDays: number)
   if (to < from) return 'The last day can’t be before the first day.';
   if (from.slice(0, 4) !== to.slice(0, 4)) return 'Leave can’t cross 31 December. Ask for the days in each year separately.';
   if (addDays(from, 60) < to) return 'Ask for at most 60 days at a time.';
-  if (workingDays === 0) return 'Those days are all weekly offs, so no leave is needed.';
+  if (workingDays === 0) return 'Those days are all weekly offs or holidays, so no leave is needed.';
   return null;
 }
 
@@ -217,6 +224,18 @@ export function monthsOf(from: string, to: string): string[] {
   for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = nextMonth(m)) out.push(m);
   return out;
 }
+
+// ---- Holidays -----------------------------------------------------------------------------------------------
+// Days the whole business is shut (festivals, national days). Paid, like the weekly off, and never a leave day.
+
+/** National holidays on the same date every year. Festivals move with the lunar calendar, so the owner adds those. */
+export const NATIONAL_HOLIDAYS = [
+  { monthDay: '01-26', name: 'Republic Day' },
+  { monthDay: '08-15', name: 'Independence Day' },
+  { monthDay: '10-02', name: 'Gandhi Jayanti' },
+] as const;
+
+export const nationalHolidays = (year: string) => NATIONAL_HOLIDAYS.map((h) => ({ date: `${year}-${h.monthDay}`, name: h.name }));
 
 // ---- Expense claims -----------------------------------------------------------------------------------------
 // A bill staff paid for the business. Approved claims are added to the next salary still open.

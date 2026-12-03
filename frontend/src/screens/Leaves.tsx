@@ -52,17 +52,18 @@ function unpaidHint(b: Balance | undefined, days: number) {
   return `${daysWord(days)}: ${free} paid, ${days - free} unpaid (only ${free} ${b.name.toLowerCase()} left this year).`;
 }
 
-/** Working days in a range, skipping the weekly off: the same rule the server uses. */
-function countDays(from: string, to: string, weeklyOff: number) {
+/** Working days in a range, skipping the weekly off and the shop's holidays: the same rule the server uses. */
+function countDays(from: string, to: string, weeklyOff: number, holidays: string[] = []) {
   if (!from || !to || to < from) return 0;
   let n = 0;
-  for (let x = new Date(`${from}T00:00:00Z`); x.toISOString().slice(0, 10) <= to && n < 400; x.setUTCDate(x.getUTCDate() + 1)) if (x.getUTCDay() !== weeklyOff) n++;
+  for (let x = new Date(`${from}T00:00:00Z`); x.toISOString().slice(0, 10) <= to && n < 400; x.setUTCDate(x.getUTCDate() + 1))
+    if (x.getUTCDay() !== weeklyOff && !holidays.includes(x.toISOString().slice(0, 10))) n++;
   return n;
 }
 
 // ---------------------------------------------------------------- Owner
 
-interface OwnerData { today: string; requests: LeaveView[]; onLeaveToday: LeaveView[]; upcoming: LeaveView[]; past: LeaveView[] }
+interface OwnerData { today: string; holidays: string[]; requests: LeaveView[]; onLeaveToday: LeaveView[]; upcoming: LeaveView[]; past: LeaveView[] }
 
 export function OwnerLeaves({ weeklyOff, onChanged }: { weeklyOff: number; onChanged?: () => void }) {
   const [data, setData] = useState<OwnerData | null>(null);
@@ -90,7 +91,7 @@ export function OwnerLeaves({ weeklyOff, onChanged }: { weeklyOff: number; onCha
       {data.past.length > 0 && <button className="link" onClick={() => setShowPast(!showPast)}>{showPast ? 'Hide' : 'Show'} past leave ({data.past.length})</button>}
       {showPast && data.past.map((l) => <LeaveCard key={l.id} l={l} owner onOpen={() => setOpen(l)} />)}
       {open && <OwnerLeaveSheet l={open} today={data.today} onClose={() => setOpen(null)} onSaved={changed} />}
-      {recording && <RecordSheet weeklyOff={weeklyOff} today={data.today} onClose={() => setRecording(false)} onSaved={changed} />}
+      {recording && <RecordSheet weeklyOff={weeklyOff} holidays={data.holidays} today={data.today} onClose={() => setRecording(false)} onSaved={changed} />}
     </section>
   );
 }
@@ -129,7 +130,7 @@ function OwnerLeaveSheet({ l, today, onClose, onSaved }: { l: LeaveView; today: 
 
 interface StaffLite { id: string; name: string; active: boolean }
 
-function RecordSheet({ weeklyOff, today, onClose, onSaved }: { weeklyOff: number; today: string; onClose: () => void; onSaved: () => void }) {
+function RecordSheet({ weeklyOff, holidays, today, onClose, onSaved }: { weeklyOff: number; holidays: string[]; today: string; onClose: () => void; onSaved: () => void }) {
   const [staff, setStaff] = useState<StaffLite[]>([]);
   const [types, setTypes] = useState<LeaveType[]>([]);
   const [bal, setBal] = useState<Balance[]>([]);
@@ -142,7 +143,7 @@ function RecordSheet({ weeklyOff, today, onClose, onSaved }: { weeklyOff: number
   }, []);
   useEffect(() => { if (f.userId) api<{ balances: Balance[] }>(`/owner/leaves/balances/${f.userId}?date=${f.fromDate}`).then((r) => setBal(r.balances)).catch(() => setBal([])); }, [f.userId, f.fromDate]);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value, ...(k === 'fromDate' && f.toDate < e.target.value ? { toDate: e.target.value } : {}) });
-  const days = countDays(f.fromDate, f.toDate, weeklyOff);
+  const days = countDays(f.fromDate, f.toDate, weeklyOff, holidays);
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setError(''); setBusy(true);
     try { await api('/owner/leaves', { ...f, reason: f.reason || undefined }); onSaved(); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
@@ -208,7 +209,7 @@ export function LeaveTypesCard() {
 
 // ---------------------------------------------------------------- Staff
 
-interface MineData { today: string; year: string; weeklyOff: number; balances: Balance[]; types: { id: string; name: string; paid: boolean }[]; leaves: LeaveView[] }
+interface MineData { today: string; year: string; weeklyOff: number; holidays: string[]; balances: Balance[]; types: { id: string; name: string; paid: boolean }[]; leaves: LeaveView[] }
 
 export function StaffLeaves() {
   const [data, setData] = useState<MineData | null>(null);
@@ -252,7 +253,7 @@ function AskLeaveSheet({ data, onClose, onSaved }: { data: MineData; onClose: ()
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value, ...(k === 'fromDate' && f.toDate < e.target.value ? { toDate: e.target.value } : {}) });
-  const days = countDays(f.fromDate, f.toDate, data.weeklyOff);
+  const days = countDays(f.fromDate, f.toDate, data.weeklyOff, data.holidays);
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setError(''); setBusy(true);
     try { await api('/me/leaves', f); onSaved(); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }

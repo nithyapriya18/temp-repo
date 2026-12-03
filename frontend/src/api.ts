@@ -15,7 +15,7 @@ export async function api<T = any>(path: string, body?: unknown, method?: string
 
 export const rupees = (minor: number) => `₹${Math.round(minor / 100).toLocaleString('en-IN')}`;
 export const short = (hhmm?: string | null) => (hhmm ? hhmm.replace(/^0/, '') : '—');
-export const LABEL: Record<string, string> = { Present: 'Present', Late: 'Late', Leave: 'Leave', Absent: 'Absent', Off: 'Off', NotYet: 'Not in' };
+export const LABEL: Record<string, string> = { Present: 'Present', Late: 'Late', Leave: 'Leave', Absent: 'Absent', Off: 'Off', Holiday: 'Holiday', NotYet: 'Not in' };
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const monthName = (m: string) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 export const dayName = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });

@@ -239,5 +239,13 @@ describe('leaves, end to end', () => {
     const invoices = await prisma.invoice.findMany({ where: { businessId: b.id } });
     expect(invoices).toHaveLength(1);
     expect(invoices[0]).toMatchObject({ month: prevMonth, staffCount: 8, totalMinor: 39_200, status: 'Due', buyerName: 'Demo Textiles (demo)' });
+    // Holidays: one last month (nobody punched, so the grid shows it as a holiday for everyone), one coming up.
+    const holidays = await prisma.holiday.findMany({ where: { businessId: b.id }, orderBy: { date: 'asc' } });
+    expect(holidays).toHaveLength(2);
+    expect(holidays[0].date.slice(0, 7)).toBe(prevMonth);
+    expect(holidays[1].date > rules.todayIst()).toBe(true);
+    const staff = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff' } });
+    const grid = await (await import('../src/lib/service.js')).monthDays(b, staff, prevMonth);
+    expect([...grid.values()].every((days) => days.find((d) => d.date === holidays[0].date)!.status === 'Holiday')).toBe(true);
   }, 60_000);
 });

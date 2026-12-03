@@ -3,6 +3,7 @@ import type { Business, User } from '@prisma/client';
 import { prisma } from './db.js';
 import { activeAdvancesByUser } from './advances.js';
 import { claimsForMonth } from './claims.js';
+import { holidayMap } from './holidays.js';
 import { defaultType, ensureLeaveTypes, leaveUsed } from './leaves.js';
 import { advanceDeductions, computePay, datesOfMonth, dayStatus, leaveLeft, todayIst, type DayStatus } from './rules.js';
 
@@ -12,12 +13,14 @@ export async function business(id: string) {
 
 /** Every active staff member's status for one date, with their punches. */
 export async function dayBoard(b: Business, date: string) {
-  const [staff, punches, marks] = await Promise.all([
+  const [staff, punches, marks, holidays] = await Promise.all([
     prisma.user.findMany({ where: { businessId: b.id, active: true, role: 'Staff' }, orderBy: { name: 'asc' } }),
     prisma.punch.findMany({ where: { businessId: b.id, date } }),
     prisma.dayMark.findMany({ where: { businessId: b.id, date } }),
+    holidayMap(b.id, date, date),
   ]);
   const today = todayIst();
+  const holiday = holidays.has(date);
   return staff.map((u) => {
     const mine = punches.filter((p) => p.userId === u.id);
     const timeIn = mine.find((p) => p.kind === 'In')?.time ?? null;
@@ -26,7 +29,7 @@ export async function dayBoard(b: Business, date: string) {
       id: u.id, name: u.name, designation: u.designation, mobile: u.mobile,
       timeIn, lateReason: mine.find((p) => p.kind === 'In')?.lateReason ?? null,
       punches: Object.fromEntries(mine.map((p) => [p.kind, p.time])),
-      status: dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: b.shiftStart, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status }),
+      status: dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: b.shiftStart, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status, holiday }),
       markedByOwner: Boolean(mark), note: mark?.note ?? null,
     };
   });
@@ -36,9 +39,10 @@ export async function dayBoard(b: Business, date: string) {
 export async function monthDays(b: Business, users: User[], month: string) {
   const dates = datesOfMonth(month);
   const ids = users.map((u) => u.id);
-  const [punches, marks] = await Promise.all([
+  const [punches, marks, holidays] = await Promise.all([
     prisma.punch.findMany({ where: { userId: { in: ids }, kind: 'In', date: { gte: dates[0], lte: dates.at(-1)! } } }),
     prisma.dayMark.findMany({ where: { userId: { in: ids }, date: { gte: dates[0], lte: dates.at(-1)! } } }),
+    holidayMap(b.id, dates[0], dates.at(-1)!),
   ]);
   const today = todayIst();
   const out = new Map<string, MonthDay[]>();
@@ -47,14 +51,18 @@ export async function monthDays(b: Business, users: User[], month: string) {
       const mark = marks.find((m) => m.userId === u.id && m.date === date);
       const status: DayStatus = u.joiningDate && date < u.joiningDate ? 'Off'
         : dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: b.shiftStart, graceMinutes: b.graceMinutes,
-          timeIn: punches.find((p) => p.userId === u.id && p.date === date)?.time, mark: mark?.status });
-      return status === 'Leave' && mark?.leaveTypeId ? { date, status, leaveTypeId: mark.leaveTypeId } : { date, status };
+          timeIn: punches.find((p) => p.userId === u.id && p.date === date)?.time, mark: mark?.status, holiday: holidays.has(date) });
+      const day: MonthDay = { date, status };
+      if (status === 'Leave' && mark?.leaveTypeId) day.leaveTypeId = mark.leaveTypeId;
+      if (holidays.has(date)) day.holiday = holidays.get(date);
+      return day;
     }));
   }
   return out;
 }
 
-export type MonthDay = { date: string; status: DayStatus; leaveTypeId?: string };
+/** One day of a person's month. `holiday` is the holiday's name, when the business had one that day. */
+export type MonthDay = { date: string; status: DayStatus; leaveTypeId?: string; holiday?: string };
 
 /** Paid leave left per type at the start of a month: each type's yearly allowance minus leave marked earlier that year. */
 async function leaveLeftAt(b: Business, userId: string, month: string) {

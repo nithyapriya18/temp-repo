@@ -35,6 +35,20 @@ model Business {
   leaveTypes    LeaveType[]
   leaveRequests LeaveRequest[]
   claims        ExpenseClaim[]
+  holidays      Holiday[]
+}
+
+/// A day the whole business is shut (a festival, a national day). Paid, like the weekly off; never a leave day.
+model Holiday {
+  id         String   @id @default(cuid())
+  businessId String
+  date       String // YYYY-MM-DD
+  name       String
+  createdAt  DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, date])
 }
 
 model User {

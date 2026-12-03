@@ -5,7 +5,7 @@ import type { Response } from 'express';
 import { prisma } from './db.js';
 
 export async function exportWorkbook(res: Response, b: Business) {
-  const [users, punches, marks, slips, advances, leaves, claims, invoices] = await Promise.all([
+  const [users, punches, marks, slips, advances, leaves, claims, invoices, holidays] = await Promise.all([
     prisma.user.findMany({ where: { businessId: b.id }, orderBy: { name: 'asc' } }),
     prisma.punch.findMany({ where: { businessId: b.id }, orderBy: [{ date: 'asc' }, { time: 'asc' }] }),
     prisma.dayMark.findMany({ where: { businessId: b.id }, orderBy: { date: 'asc' } }),
@@ -15,6 +15,7 @@ export async function exportWorkbook(res: Response, b: Business) {
     prisma.expenseClaim.findMany({ where: { businessId: b.id, status: { not: 'Withdrawn' } }, select: { userId: true, spentOn: true, category: true, amountMinor: true, note: true, photoType: true,
       status: true, payMonth: true, paidInCash: true, decisionNote: true }, orderBy: { spentOn: 'asc' } }),
     prisma.invoice.findMany({ where: { businessId: b.id }, orderBy: { month: 'asc' } }),
+    prisma.holiday.findMany({ where: { businessId: b.id }, orderBy: { date: 'asc' } }),
   ]);
   const name = new Map(users.map((u) => [u.id, u.name]));
   const wb = new ExcelJS.Workbook();
@@ -38,6 +39,7 @@ export async function exportWorkbook(res: Response, b: Business) {
     advances.flatMap((a) => a.repayments.map((r) => [r.month, name.get(a.userId), r.amountMinor / 100])));
   sheet('Leave', ['Name', 'Type', 'Paid type', 'From', 'To', 'Working days', 'Reason', 'Status', 'Asked by', 'Owner note'],
     leaves.map((l) => [name.get(l.userId), l.leaveType.name, l.leaveType.paid ? 'Yes' : 'No', l.fromDate, l.toDate, l.days, l.reason ?? '', l.status, l.requestedBy, l.decisionNote ?? '']));
+  sheet('Holidays', ['Date', 'Holiday'], holidays.map((h) => [h.date, h.name]));
   sheet('Expense claims', ['Bill date', 'Name', 'Type', 'Amount (Rs)', 'Note', 'Bill photo', 'Status', 'Paid with', 'Owner note'],
     claims.map((c) => [c.spentOn, name.get(c.userId), c.category, c.amountMinor / 100, c.note ?? '', c.photoType ? 'Yes' : 'No', c.status,
       c.paidInCash ? 'Cash' : c.payMonth ? `${c.payMonth} salary` : '', c.decisionNote ?? '']));

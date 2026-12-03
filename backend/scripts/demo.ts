@@ -14,7 +14,11 @@ await prisma.user.create({ data: { businessId: b.id, role: 'Owner', name: 'Demo 
 const people = [['Sunita Rao', 'Cashier', 18000], ['Ravi Kumar', 'Sales', 14000], ['Imran Shaikh', 'Sales', 14000], ['Priya Nair', 'Accounts', 26000], ['Arjun Gowda', 'Stock room', 12000], ['Meena Pillai', 'Sales', 14000], ['Kiran Desai', 'Delivery', 11000], ['Faisal Khan', 'Tailor', 16000]] as const;
 const today = todayIst();
 const prev = new Date(); prev.setUTCDate(1); prev.setUTCMonth(prev.getUTCMonth() - 1);
-const dates = [...datesOfMonth(prev.toISOString().slice(0, 7)), ...datesOfMonth(today.slice(0, 7))].filter((d) => d < today && weekday(d) !== 0);
+// Holidays: one last month (the shop was shut, nobody punched) and one coming up soon.
+const prevHoliday = datesOfMonth(prev.toISOString().slice(0, 7)).filter((d) => weekday(d) !== 0)[3];
+const nextHoliday = leaveWorkingDays(addDays(today, 3), addDays(today, 10), 0)[0];
+await prisma.holiday.createMany({ data: [{ businessId: b.id, date: prevHoliday, name: 'Shop anniversary (demo)' }, { businessId: b.id, date: nextHoliday, name: 'Festival (demo)' }] });
+const dates = [...datesOfMonth(prev.toISOString().slice(0, 7)), ...datesOfMonth(today.slice(0, 7))].filter((d) => d < today && weekday(d) !== 0 && d !== prevHoliday);
 let n = 2;
 for (const [name, designation, salary] of people) {
   const u = await prisma.user.create({ data: { businessId: b.id, name, designation, mobile: `90000000${String(n++).padStart(2, '0')}`, passwordHash: pw, monthlySalaryMinor: salary * 100, joiningDate: '2026-01-01' } });
@@ -38,11 +42,11 @@ await prisma.advance.create({ data: { businessId: b.id, userId: meena.id, amount
 // Leaves: two approved last month (one Casual, one Unpaid so the salary cut shows) and one Sick request waiting.
 const types = await ensureLeaveTypes(b);
 const type = (name: string) => types.find((t) => t.name === name)!;
-const prevWork = datesOfMonth(prevMonth).filter((d) => weekday(d) !== 0);
+const prevWork = datesOfMonth(prevMonth).filter((d) => weekday(d) !== 0 && d !== prevHoliday);
 const approve = async (who: string, typeName: string, from: string, to: string, reason: string, requestedBy: 'Owner' | 'Staff') => {
   const u = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: who } });
   const t = type(typeName);
-  const dates = leaveWorkingDays(from, to, b.weeklyOff, u.joiningDate);
+  const dates = leaveWorkingDays(from, to, b.weeklyOff, u.joiningDate, new Set([prevHoliday, nextHoliday]));
   await prisma.$transaction(async (tx) => {
     const r = await tx.leaveRequest.create({ data: { businessId: b.id, userId: u.id, leaveTypeId: t.id, fromDate: from, toDate: to, days: dates.length, reason, status: 'Approved', requestedBy, decidedByUserId: owner.id } });
     await tx.punch.deleteMany({ where: { userId: u.id, date: { in: dates } } });
@@ -52,7 +56,7 @@ const approve = async (who: string, typeName: string, from: string, to: string, 
 await approve('Sunita Rao', 'Casual', prevWork[9], prevWork[10], 'Cousin’s wedding in Mysuru', 'Staff');
 await approve('Imran Shaikh', 'Unpaid', prevWork[14], prevWork[14], 'Personal work', 'Owner');
 const priya = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: 'Priya Nair' } });
-const soon = leaveWorkingDays(addDays(today, 5), addDays(today, 12), b.weeklyOff).slice(0, 2).filter((d, _, all) => d.slice(0, 4) === all[0].slice(0, 4));
+const soon = leaveWorkingDays(addDays(today, 5), addDays(today, 12), b.weeklyOff, null, new Set([nextHoliday])).slice(0, 2).filter((d, _, all) => d.slice(0, 4) === all[0].slice(0, 4));
 await prisma.leaveRequest.create({ data: { businessId: b.id, userId: priya.id, leaveTypeId: type('Sick').id, fromDate: soon[0], toDate: soon[1], days: soon.length,
   reason: 'Minor surgery, doctor says two days rest', status: 'Requested', requestedBy: 'Staff' } });
 // Expense claims: one approved and going with last month's salary, two waiting (one with a bill photo), one paid in

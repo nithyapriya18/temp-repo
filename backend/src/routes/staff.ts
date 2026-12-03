@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { need } from '../lib/auth.js';
 import { advanceView } from '../lib/advances.js';
 import { audit, prisma } from '../lib/db.js';
+import { holidayMap, upcomingHolidays } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, LeaveError, leaveView } from '../lib/leaves.js';
 import { claimListSelect, claimView, parsePhoto, sendPhoto } from '../lib/claims.js';
 import { addDays, checkPlace, CLAIM_CATEGORIES, CLAIM_MAX_AGE_DAYS, claimProblem, isLate, leaveRangeProblem, nextMonth, rupees, timeNowIst, todayIst } from '../lib/rules.js';
@@ -23,8 +24,12 @@ staff.get('/today', async (req, res) => {
   const mark = await prisma.dayMark.findUnique({ where: { userId_date: { userId: req.user!.id, date } } });
   const done = Object.fromEntries(punches.map((p) => [p.kind, { time: p.time, distance: p.distanceMeters }]));
   const next = ORDER.find((k) => !done[k]) ?? null;
+  // The next holidays, today's first if there is one. Punching on a holiday still works (holiday work is recorded).
+  const coming = await upcomingHolidays(b.id, date, 2);
+  const holiday = coming[0]?.date === date ? coming[0].name : null;
   res.json({ date, now: timeNowIst(), shiftStart: b.shiftStart, graceMinutes: b.graceMinutes, radiusMeters: b.radiusMeters,
-    hasLocation: b.latitude != null, punches: done, next: mark?.status === 'Leave' || mark?.status === 'Off' ? null : next, mark: mark?.status ?? null, businessName: b.name });
+    hasLocation: b.latitude != null, punches: done, next: mark?.status === 'Leave' || mark?.status === 'Off' ? null : next, mark: mark?.status ?? null, businessName: b.name,
+    holiday, nextHoliday: coming.find((h) => h.date > date) ?? null });
 });
 
 staff.post('/punch', async (req, res) => {
@@ -86,7 +91,8 @@ staff.get('/leaves', async (req, res) => {
     prisma.leaveRequest.findMany({ where: { userId: req.user!.id }, include: { leaveType: true }, orderBy: [{ fromDate: 'desc' }, { createdAt: 'desc' }], take: 50 }),
   ]);
   const types = await prisma.leaveType.findMany({ where: { businessId: b.id, active: true }, orderBy: { createdAt: 'asc' } });
-  res.json({ today: todayIst(), year, weeklyOff: b.weeklyOff, balances: bal, types: types.map((t) => ({ id: t.id, name: t.name, paid: t.paid })), leaves: list.map(leaveView) });
+  const holidays = [...(await holidayMap(b.id, `${year}-01-01`, `${Number(year) + 1}-12-31`)).keys()];
+  res.json({ today: todayIst(), year, weeklyOff: b.weeklyOff, holidays, balances: bal, types: types.map((t) => ({ id: t.id, name: t.name, paid: t.paid })), leaves: list.map(leaveView) });
 });
 
 staff.post('/leaves', async (req, res) => {
