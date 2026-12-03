@@ -7,6 +7,8 @@ import { exportWorkbook } from '../lib/export.js';
 import { sendPayslip } from '../lib/payslip.js';
 import type { Prisma } from '@prisma/client';
 import { advanceView } from '../lib/advances.js';
+import { invoiceAmounts, invoiceDates, invoiceView, isValidGstin, PAY_METHODS, PLAN, refreshUnpaidBuyer, SELLER, staffTracked, syncInvoices } from '../lib/billing.js';
+import { sendInvoice } from '../lib/invoice.js';
 import { claimListSelect, claimView, payMonthFor, sendPhoto } from '../lib/claims.js';
 import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveView, overBalance, writeLeaveMarks } from '../lib/leaves.js';
 import { addMinutes, leaveRangeProblem, MARKS, nextMonth, normaliseMobile, rupees, timeNowIst, todayIst } from '../lib/rules.js';
@@ -364,6 +366,71 @@ owner.get('/payslips/:id.pdf', async (req, res) => {
   const slip = await prisma.payslip.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId }, include: { user: true, business: true } });
   if (!slip) return res.status(404).json({ error: 'Payslip not found.' });
   sendPayslip(res, slip, slip.user, slip.business);
+});
+
+// ---- Roll Call billing (the plan, invoices, mark as paid; no money is collected here) ----
+owner.get('/billing', async (req, res) => {
+  const b = await business(req.user!.businessId);
+  const today = todayIst();
+  await syncInvoices(b, today);
+  const list = await prisma.invoice.findMany({ where: { businessId: b.id }, orderBy: { month: 'desc' } });
+  const invoices = list.map((i) => invoiceView(i, today));
+  const thisMonth = today.slice(0, 7);
+  const signupMonth = todayIst(b.createdAt).slice(0, 7);
+  const freeUntil = nextMonth(signupMonth, PLAN.freeMonths - 1);
+  const staffSoFar = await staffTracked(b.id, thisMonth);
+  res.json({
+    plan: { name: PLAN.name, perStaffMinor: PLAN.perStaffMinor, minimumMinor: PLAN.minimumMinor, placeholderPrice: PLAN.placeholderPrice, dueDays: PLAN.dueDays, gst: !!SELLER.gstin },
+    details: { name: b.billingName || b.name, gstin: b.billingGstin, address: b.billingAddress },
+    thisMonth: { month: thisMonth, free: thisMonth <= freeUntil, staffSoFar, estimateMinor: invoiceAmounts(staffSoFar).totalMinor, billOn: invoiceDates(thisMonth).issuedOn },
+    freeUntil,
+    invoices,
+    dueMinor: invoices.filter((i) => i.status !== 'Paid').reduce((s, i) => s + i.totalMinor, 0),
+    payMethods: PAY_METHODS,
+  });
+});
+
+owner.patch('/billing/details', async (req, res) => {
+  const body = z.object({ name: z.string().trim().min(2).max(100), gstin: z.string().trim().max(20).optional(), address: z.string().trim().max(200).optional() }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Enter the name to put on your invoices.' });
+  const gstin = body.data.gstin ? body.data.gstin.toUpperCase().replace(/\s+/g, '') : null;
+  if (gstin && !isValidGstin(gstin)) return res.status(400).json({ error: 'That GSTIN doesn’t look right. It has 15 characters, like 29ABCDE1234F1ZW. Leave it empty if you don’t have one.' });
+  await prisma.$transaction(async (tx) => {
+    const b = await tx.business.update({ where: { id: req.user!.businessId }, data: { billingName: body.data.name, billingGstin: gstin, billingAddress: body.data.address || null } });
+    await refreshUnpaidBuyer(tx, b);
+  });
+  await audit(req.user!.businessId, req.user!.id, 'billing.details', `${body.data.name}${gstin ? `, GSTIN ${gstin}` : ''}`);
+  res.json({ ok: true });
+});
+
+owner.post('/billing/invoices/:id/paid', async (req, res) => {
+  const today = todayIst();
+  const body = z.object({ paidOn: isoDate, method: z.enum(PAY_METHODS), reference: z.string().trim().max(60).optional() }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Pick how and when you paid.' });
+  const inv = await prisma.invoice.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId } });
+  if (!inv) return res.status(404).json({ error: 'That invoice isn’t there.' });
+  if (body.data.paidOn > today) return res.status(400).json({ error: 'The payment date can’t be in the future.' });
+  if (body.data.paidOn < `${inv.month}-01`) return res.status(400).json({ error: 'The payment date is before the month this invoice is for.' });
+  const n = await prisma.invoice.updateMany({ where: { id: inv.id, status: 'Due' }, data: { status: 'Paid', paidOn: body.data.paidOn, paidMethod: body.data.method, paidReference: body.data.reference || null, markedByUserId: req.user!.id } });
+  if (!n.count) return res.status(409).json({ error: 'This invoice is already marked as paid.' });
+  await audit(inv.businessId, req.user!.id, 'billing.paid', `${inv.number} ${rupees(inv.totalMinor)} on ${body.data.paidOn} by ${body.data.method}`);
+  res.json({ ok: true });
+});
+
+/** Undo a "paid" tapped by mistake. */
+owner.post('/billing/invoices/:id/unpaid', async (req, res) => {
+  const inv = await prisma.invoice.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId } });
+  if (!inv) return res.status(404).json({ error: 'That invoice isn’t there.' });
+  const n = await prisma.invoice.updateMany({ where: { id: inv.id, status: 'Paid' }, data: { status: 'Due', paidOn: null, paidMethod: null, paidReference: null, markedByUserId: null } });
+  if (!n.count) return res.status(409).json({ error: 'This invoice isn’t marked as paid.' });
+  await audit(inv.businessId, req.user!.id, 'billing.unpaid', inv.number);
+  res.json({ ok: true });
+});
+
+owner.get('/billing/invoices/:id.pdf', async (req, res) => {
+  const inv = await prisma.invoice.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId } });
+  if (!inv) return res.status(404).json({ error: 'That invoice isn’t there.' });
+  sendInvoice(res, inv);
 });
 
 owner.patch('/business', async (req, res) => {

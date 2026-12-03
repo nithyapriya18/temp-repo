@@ -5,7 +5,7 @@ import type { Response } from 'express';
 import { prisma } from './db.js';
 
 export async function exportWorkbook(res: Response, b: Business) {
-  const [users, punches, marks, slips, advances, leaves, claims] = await Promise.all([
+  const [users, punches, marks, slips, advances, leaves, claims, invoices] = await Promise.all([
     prisma.user.findMany({ where: { businessId: b.id }, orderBy: { name: 'asc' } }),
     prisma.punch.findMany({ where: { businessId: b.id }, orderBy: [{ date: 'asc' }, { time: 'asc' }] }),
     prisma.dayMark.findMany({ where: { businessId: b.id }, orderBy: { date: 'asc' } }),
@@ -14,6 +14,7 @@ export async function exportWorkbook(res: Response, b: Business) {
     prisma.leaveRequest.findMany({ where: { businessId: b.id }, include: { leaveType: true }, orderBy: { fromDate: 'asc' } }),
     prisma.expenseClaim.findMany({ where: { businessId: b.id, status: { not: 'Withdrawn' } }, select: { userId: true, spentOn: true, category: true, amountMinor: true, note: true, photoType: true,
       status: true, payMonth: true, paidInCash: true, decisionNote: true }, orderBy: { spentOn: 'asc' } }),
+    prisma.invoice.findMany({ where: { businessId: b.id }, orderBy: { month: 'asc' } }),
   ]);
   const name = new Map(users.map((u) => [u.id, u.name]));
   const wb = new ExcelJS.Workbook();
@@ -40,6 +41,8 @@ export async function exportWorkbook(res: Response, b: Business) {
   sheet('Expense claims', ['Bill date', 'Name', 'Type', 'Amount (Rs)', 'Note', 'Bill photo', 'Status', 'Paid with', 'Owner note'],
     claims.map((c) => [c.spentOn, name.get(c.userId), c.category, c.amountMinor / 100, c.note ?? '', c.photoType ? 'Yes' : 'No', c.status,
       c.paidInCash ? 'Cash' : c.payMonth ? `${c.payMonth} salary` : '', c.decisionNote ?? '']));
+  sheet('Roll Call invoices', ['Number', 'Month', 'Staff tracked', 'Rate per staff (Rs)', 'Subtotal (Rs)', 'GST (Rs)', 'Total (Rs)', 'Invoice date', 'Due by', 'Status', 'Paid on', 'Paid by', 'Reference'],
+    invoices.map((i) => [i.number, i.month, i.staffCount, i.ratePerStaffMinor / 100, i.subtotalMinor / 100, i.gstMinor / 100, i.totalMinor / 100, i.issuedOn, i.dueOn, i.status, i.paidOn ?? '', i.paidMethod ?? '', i.paidReference ?? '']));
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="Roll-Call-${b.name.replace(/[^\w]+/g, '-')}.xlsx"`);
   await wb.xlsx.write(res);

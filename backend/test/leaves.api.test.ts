@@ -235,5 +235,9 @@ describe('leaves, end to end', () => {
     const { salaries } = await import('../src/lib/service.js');
     const prevMonth = claims.find((c) => c.status === 'Approved')!.payMonth!;
     expect((await salaries(b, prevMonth)).find((r) => r.name === 'Kiran Desai')!.reimbursementMinor).toBe(45_000);
+    // Billing: one Roll Call invoice for last month (all 8 staff tracked, ₹49 each), waiting to be marked as paid.
+    const invoices = await prisma.invoice.findMany({ where: { businessId: b.id } });
+    expect(invoices).toHaveLength(1);
+    expect(invoices[0]).toMatchObject({ month: prevMonth, staffCount: 8, totalMinor: 39_200, status: 'Due', buyerName: 'Demo Textiles (demo)' });
   }, 60_000);
 });

@@ -3,6 +3,7 @@ import type { Me } from '../App';
 import { api, dayName, LABEL, monthName, readLocation, rupees, short } from '../api';
 import { copy, Icon, Sheet, ThemeSwitch } from '../ui';
 import { OwnerAdvances } from './Advances';
+import { OwnerBilling } from './Billing';
 import { OwnerClaims } from './Claims';
 import { LeaveTypesCard, OwnerLeaves } from './Leaves';
 
@@ -292,6 +293,7 @@ export function OwnerSettings({ me, onSaved }: { me: Me; onSaved: () => void }) 
       <button className="btn">Save</button>
     </form>
     <LeaveTypesCard />
+    <OwnerBilling />
     <div className="card stack">
       <h2>Look</h2>
       <ThemeSwitch />

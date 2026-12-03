@@ -1,6 +1,7 @@
 // A clearly labelled DEMO shop for local testing only: "Demo Textiles". Never run against live.
 import { crc32, deflateSync } from 'node:zlib';
 import { hashPassword } from '../src/lib/auth.js';
+import { syncInvoices } from '../src/lib/billing.js';
 import { prisma } from '../src/lib/db.js';
 import { ensureLeaveTypes, writeLeaveMarks } from '../src/lib/leaves.js';
 import { addDays, datesOfMonth, leaveWorkingDays, nextMonth, todayIst, weekday } from '../src/lib/rules.js';
@@ -68,6 +69,12 @@ await claim('Faisal Khan', { spentOn: addDays(today, -1), category: 'Supplies', 
 await claim('Arjun Gowda', { spentOn: addDays(today, -2), category: 'Travel', rupees: 180, note: 'Auto to the transport office for a parcel', status: 'Requested' });
 await claim('Sunita Rao', { spentOn: prevWork[5], category: 'Phone', rupees: 299, note: 'Shop phone recharge', status: 'Paid', paidInCash: true });
 await claim('Ravi Kumar', { spentOn: prevWork[12], category: 'Food', rupees: 350, note: 'Lunch with a customer', status: 'Rejected', decisionNote: 'Lunch isn’t covered. Ask me first next time.' });
+
+// Billing: the shop "signed up" at the start of the month before last (its free month), so last month has a
+// Roll Call invoice waiting to be marked as paid.
+const signup = new Date(`${nextMonth(prevMonth, -1)}-01T06:00:00Z`);
+const billed = await prisma.business.update({ where: { id: b.id }, data: { createdAt: signup, billingAddress: '14 Market Road, Jayanagar, Bengaluru 560041' } });
+await syncInvoices(billed);
 
 console.log('Demo shop ready. Owner: 9000000001 / demo-pass-123. Staff: 9000000002 to 9000000009, same password.');
 await prisma.$disconnect();

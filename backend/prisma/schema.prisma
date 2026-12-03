@@ -19,8 +19,13 @@ model Business {
   graceMinutes     Int      @default(10)
   weeklyOff        Int      @default(0) // 0 = Sunday ... 6 = Saturday
   paidLeavePerYear Int      @default(12)
+  /// What goes on Roll Call's invoices to this business (name defaults to the business name).
+  billingName      String?
+  billingGstin     String?
+  billingAddress   String?
   createdAt        DateTime @default(now())
 
+  invoices Invoice[]
   users    User[]
   punches  Punch[]
   marks    DayMark[]
@@ -234,6 +239,40 @@ model ExpenseClaim {
 
   @@index([businessId, status])
   @@index([userId])
+}
+
+/// Roll Call's bill to the business for one finished month. Amounts and buyer details are fixed when it is made
+/// (buyer details follow the owner's changes until it is paid). "Paid" is recorded by the owner: no money moves here.
+model Invoice {
+  id                String   @id @default(cuid())
+  businessId        String
+  number            String   @unique // RC-2627-00001
+  month             String // YYYY-MM billed
+  staffCount        Int
+  planName          String
+  placeholderPrice  Boolean
+  ratePerStaffMinor Int
+  minimumMinor      Int
+  subtotalMinor     Int
+  gstRateBp         Int      @default(0)
+  gstMinor          Int      @default(0)
+  totalMinor        Int
+  sellerGstin       String?
+  buyerName         String
+  buyerGstin        String?
+  buyerAddress      String?
+  issuedOn          String
+  dueOn             String
+  status            String   @default("Due") // Due | Paid
+  paidOn            String?
+  paidMethod        String?
+  paidReference     String?
+  markedByUserId    String?
+  createdAt         DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, month])
 }
 
 /// Who changed what: every owner mark, salary release and password reset.

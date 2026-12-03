@@ -58,6 +58,14 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   "Expense claims" sheet and a payslip column, WhatsApp message mentions it. Only real JPEG/PNG/WebP photos are kept.
   Demo: Kiran (approved, on last month's salary), Faisal (waiting, with photo), Arjun (waiting), Sunita (cash),
   Ravi (turned down). 93 tests.
+- 3 Dec (night build, round 7): every date/month field must be a real calendar date (no 2026-02-30). 98 tests.
+- 3 Dec (night build, round 8): Roll Call billing for the owner (Settings → "Your Roll Call plan"). PLACEHOLDER
+  price in one place (`backend/src/lib/billing.ts` PLAN: ₹49 per staff tracked a month, ₹299 minimum, sign-up
+  month free; no GST until Studio NPV's GSTIN is set in SELLER). One invoice per finished month (RC-2627-00001,
+  numbered by Indian financial year), dated the 1st, due in 15 days; "staff tracked" = any punch or mark that
+  month. Invoice PDF becomes the receipt once the owner marks it paid (UPI/bank/cash/cheque, date, reference;
+  undo allowed). Owner's GSTIN (checksum checked) and address go on unpaid invoices. Excel has a "Roll Call
+  invoices" sheet. Demo: last month's ₹392 invoice waiting. `npm run dev` now runs `prisma generate` too. 113 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`
