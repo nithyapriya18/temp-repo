@@ -60,6 +60,10 @@ export const STRINGS = {
     'ನೀವು {time} ಕ್ಕೆ ಪಂಚ್ ಇನ್ ಮಾಡಿದ್ದೀರಿ, ಪಂಚ್ ಔಟ್ ಮಾಡಿಲ್ಲ. ಈಗ ಪಂಚ್ ಔಟ್ ಮಾಡಿದರೆ ಅದು {day} ಗೆ ಸೇರುತ್ತದೆ.',
     'நீங்கள் {time} மணிக்கு பஞ்ச் இன் செய்தீர்கள், பஞ்ச் அவுட் செய்யவில்லை. இப்போது பஞ்ச் அவுட் செய்தால் அது {day} கணக்கில் சேரும்.'),
   lateOutButton: e('Punch out for {day}', '{day} के लिए पंच आउट', '{day} ಗೆ ಪಂಚ್ ಔಟ್', '{day} க்கு பஞ்ச் அவுட்'),
+  // After that Out: today's timeline is empty, so say where the Out went.
+  lateOutSaved: e('Out at {time} saved for {day}', '{time} का पंच आउट {day} में दर्ज हुआ', '{time} ರ ಪಂಚ್ ಔಟ್ {day} ಗೆ ಉಳಿಸಲಾಗಿದೆ', '{time} பஞ்ச் அவுட் {day} கணக்கில் சேமிக்கப்பட்டது'),
+  lateOutSavedBody: e('In at {timeIn}, Out at {time}. Those hours go on {day}.', '{timeIn} पर इन, {time} पर आउट। ये घंटे {day} में जुड़ेंगे।',
+    '{timeIn} ಕ್ಕೆ ಇನ್, {time} ಕ್ಕೆ ಔಟ್. ಈ ಗಂಟೆಗಳು {day} ಗೆ ಸೇರುತ್ತವೆ.', '{timeIn} இன், {time} அவுட். இந்த மணிநேரங்கள் {day} கணக்கில் சேரும்.'),
   noLocation: e('The owner hasn’t set the shop location yet, so punching is off. Ask them to open Settings.',
     'मालिक ने अभी दुकान की लोकेशन नहीं डाली है, इसलिए पंच बंद है। उनसे Settings खोलने को कहें।',
     'ಮಾಲೀಕರು ಇನ್ನೂ ಅಂಗಡಿಯ ಸ್ಥಳ ಹಾಕಿಲ್ಲ, ಹಾಗಾಗಿ ಪಂಚ್ ಮಾಡಲು ಆಗುವುದಿಲ್ಲ. Settings ತೆರೆಯಲು ಅವರಿಗೆ ಹೇಳಿ.',

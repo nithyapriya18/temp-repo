@@ -11,7 +11,9 @@ interface Today { date: string; today?: string; night?: boolean; now: string; sh
   punches: Record<string, { time: string; distance: number | null; fixedByOwner?: boolean }>; next: 'In' | 'LunchOut' | 'LunchIn' | 'Out' | null; mark: string | null; markHalf?: boolean;
   holiday: string | null; nextHoliday: { date: string; name: string } | null;
   /** Day shift, after midnight, yesterday has an In and no Out: the Out can still go on yesterday. */
-  lateOut?: { date: string; timeIn: string } | null }
+  lateOut?: { date: string; timeIn: string } | null;
+  /** Yesterday was closed after midnight and today hasn't started: say where that Out went. */
+  yesterdayOut?: { date: string; timeIn: string; timeOut: string; fixedByOwner: boolean } | null }
 
 /** Each punch step's timeline title and button, as dictionary keys (the same words in every language). */
 const STEP: Record<string, { title: Key; button: Key }> = {
@@ -79,6 +81,12 @@ export function StaffHome({ me }: { me: Me }) {
           <b>{tr('lateOutTitle', { day: dayNameIn(tr.lang, t.lateOut.date) })}</b>
           <p className="meta" style={{ margin: 0 }}>{tr('lateOutBody', { time: short(t.lateOut.timeIn), day: dayNameIn(tr.lang, t.lateOut.date) })}</p>
           <button className="btn" disabled={busy || !t.hasLocation} onClick={() => punch(undefined, true)}>{busy ? tr('checking') : tr('lateOutButton', { day: dayNameIn(tr.lang, t.lateOut.date) })}</button>
+        </div>
+      )}
+      {t.yesterdayOut && (
+        <div className="card stack" role="status" style={{ textAlign: 'left', width: '100%', gap: 4 }}>
+          <b>{tr('lateOutSaved', { time: short(t.yesterdayOut.timeOut), day: dayNameIn(tr.lang, t.yesterdayOut.date) })}</b>
+          <p className="meta" style={{ margin: 0 }}>{tr('lateOutSavedBody', { timeIn: short(t.yesterdayOut.timeIn), time: short(t.yesterdayOut.timeOut), day: dayNameIn(tr.lang, t.yesterdayOut.date) })}{t.yesterdayOut.fixedByOwner ? ` · ${tr('setByOwner')}` : ''}</p>
         </div>
       )}
       <div className="meta" style={{ fontSize: 15 }}>{offToday ? tr(t.mark === 'Leave' ? 'onLeaveToday' : 'offToday') : inTime ? tr('inSince', { time: short(inTime) }) : t.holiday ? tr('holidayWorking', { name: t.holiday }) : lateLine}</div>

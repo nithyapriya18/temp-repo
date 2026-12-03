@@ -1,7 +1,19 @@
 // The owner's Today: who is still at work from yesterday in the early hours, and how the card words it.
 import { describe, expect, it } from 'vitest';
 import { nightShiftOver, stillInFromYesterday } from '../src/lib/rules.js';
-import { stillInText, weekdayName } from '../../frontend/src/stillin';
+import { stillInNote, stillInText, weekdayName } from '../../frontend/src/stillin';
+
+describe('the note on a Today row for someone also on the "Still in" card', () => {
+  const night = { id: 'n', timeIn: '22:05', shift: { name: 'Night', end: '06:00', night: true }, onLunch: false, shiftOver: false };
+  const day = { id: 'd', timeIn: '09:35', shift: { name: 'Main', end: '18:30', night: false }, onLunch: false, shiftOver: false };
+  it('night shift running, night shift over, day shift past midnight, and nobody', () => {
+    expect(stillInNote('n', [night, day])).toBe('on last night’s shift');
+    expect(stillInNote('n', [{ ...night, shiftOver: true }])).toBe('no Out from last night');
+    expect(stillInNote('d', [night, day])).toBe('still in from yesterday');
+    expect(stillInNote('x', [night, day])).toBe('');
+    expect(stillInNote('n', undefined)).toBe('');
+  });
+});
 
 const DAY = { start: '09:30', minutes: 540 };
 const NIGHT = { start: '22:00', minutes: 480 };

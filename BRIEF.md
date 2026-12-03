@@ -172,6 +172,11 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   close: before yesterday, or yesterday after 05:00 / a night shift's split), oldest first; tap one to add the Out.
   The grid rings those days. Salaries shows "2 days with no Out: overtime not counted" (hourly: "no hours paid")
   and a warning with a link to Month before payslips are saved. 345 tests.
+- 4 Dec (night build, round 33): after "Punch out for Tuesday" past midnight, Punch says "Out at 1:30 saved for
+  Tuesday" (in Hindi, Kannada and Tamil too) until 05:00 or today's first punch, with "set by owner" if the owner
+  moved it. On the owner's Today, someone also on the "Still in" card gets a note on their main row ("on last night's
+  shift", "no Out from last night", "still in from yesterday"), so the night watchman's "Not yet" doesn't read as a
+  duplicate. 347 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

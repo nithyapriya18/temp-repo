@@ -120,7 +120,12 @@ describe('staying past midnight on a day shift, end to end', () => {
     const saved = await prisma.punch.findMany({ where: { userId: raviId }, orderBy: { date: 'asc' } });
     expect(saved.map((p) => [p.date, p.kind])).toEqual([['2026-11-10', 'In'], ['2026-11-10', 'Out']]);
     expect(saved[1].time).toMatch(/^01:3\d$/);
-    expect((await call<Today>(ravi, '/me/today')).data).toMatchObject({ date: '2026-11-11', next: 'In', lateOut: null });
+    const after = await call<Today & { yesterdayOut: { date: string; timeIn: string; timeOut: string; fixedByOwner: boolean } | null }>(ravi, '/me/today');
+    expect(after.data).toMatchObject({ date: '2026-11-11', next: 'In', lateOut: null });
+    // Today's timeline is empty, so the phone says where that Out went.
+    expect(after.data.yesterdayOut).toEqual({ date: '2026-11-10', timeIn: '09:35', timeOut: saved[1].time, fixedByOwner: false });
+    // Meena has nothing from yesterday.
+    expect((await call<{ yesterdayOut: unknown }>(meena, '/me/today')).data.yesterdayOut).toBeNull();
     expect((await call<Err>(ravi, '/me/punch', { kind: 'Out', ...SHOP, forYesterday: true })).status).toBe(409);
     // Once he has punched out, the owner's board no longer lists him.
     expect((await call<Board>(owner, '/owner/today')).data.stillIn).toEqual([]);
@@ -142,6 +147,14 @@ describe('staying past midnight on a day shift, end to end', () => {
     expect(moved.status).toBe(200);
     expect((await prisma.punch.findFirstOrThrow({ where: { userId: raviId, date: '2026-11-10', kind: 'Out' } })).time).toBe('01:45');
     expect((await fix('06:00')).data.error).toBe('Out (06:00) has to be after In (09:35).');
+  });
+
+  it('the "Out saved for Tuesday" note shows the owner’s fix and goes at 05:00', async () => {
+    type Y = { yesterdayOut: { timeOut: string; fixedByOwner: boolean } | null };
+    at('2026-11-11', '04:58');
+    expect((await call<Y>(ravi, '/me/today')).data.yesterdayOut).toMatchObject({ timeOut: '01:45', fixedByOwner: true });
+    at('2026-11-11', '05:00');
+    expect((await call<Y>(ravi, '/me/today')).data.yesterdayOut).toBeNull();
   });
 
   it('after 05:00, or once today has a punch, yesterday is the owner’s to fix', async () => {

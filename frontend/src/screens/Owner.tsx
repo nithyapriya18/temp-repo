@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Me } from '../App';
 import { api, dayName, hours, LABEL, monthName, OT_RATES, readLocation, rupees, short } from '../api';
-import { noOutLine, noOutPayNote, stillInText, weekdayName } from '../stillin';
+import { noOutLine, noOutPayNote, stillInNote, stillInText, weekdayName } from '../stillin';
 import { copy, Icon, Sheet, ThemeSwitch } from '../ui';
 import { OwnerAdvances } from './Advances';
 import { OwnerBilling } from './Billing';
@@ -153,13 +153,17 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
     {data.people.length > 0 && (
       <div className="card" style={{ padding: '4px 14px' }}>
         <div className="reg-row label" style={{ minHeight: 40, cursor: 'default' }}><span>Name</span><span>In at</span><span style={{ textAlign: 'right' }}>Mark</span></div>
-        {data.people.map((p) => (
+        {data.people.map((p) => {
+          const meta = [p.lateReason ? `Said: ${p.lateReason}` : p.designation ?? '', p.shift?.id ? p.shift.name : '',
+            isToday ? stillInNote(p.id, data.stillIn) : '', p.markedByOwner ? (manager ? 'marked by hand' : 'marked by you') : '', manager && p.id === me.user?.id ? 'you' : ''].filter(Boolean).join(' · ');
+          return (
           <button key={p.id} className="reg-row" onClick={() => setOpen(p)}>
-            <span className="grow"><span style={{ display: 'block', fontWeight: 600 }}>{p.name}</span><span className="meta">{p.lateReason ? `Said: ${p.lateReason}` : p.designation ?? ''}{p.shift?.id ? `${p.lateReason || p.designation ? ' · ' : ''}${p.shift.name}` : ''}{p.markedByOwner ? (manager ? ' · marked by hand' : ' · marked by you') : ''}{manager && p.id === me.user?.id ? ' · you' : ''}</span></span>
+            <span className="grow"><span style={{ display: 'block', fontWeight: 600 }}>{p.name}</span><span className="meta">{meta}</span></span>
             <span className="num meta">{short(p.timeIn)}</span>
             <span className={`pill s-${due(p) ? 'Off' : p.status}`}>{due(p) ? 'Not yet' : LABEL[p.status]}</span>
           </button>
-        ))}
+          );
+        })}
       </div>
     )}
     {open && <MarkSheet person={open} date={data.date} onClose={() => setOpen(null)} onSaved={load} />}

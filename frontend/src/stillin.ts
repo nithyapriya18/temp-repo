@@ -22,6 +22,17 @@ export function stillInText(p: StillInRow): { line: string; pill: string; fix: b
   return { line: `In at ${short(p.timeIn)} yesterday · stayed past midnight, no Out yet${lunch}`, pill: 'Stayed late', fix: true };
 }
 
+/**
+ * The note on someone's row in Today's main list when they are also on the "Still in" card, so the two don't read as
+ * the same person twice: a night person shows "Not yet" for tonight while last night's shift is still on the card.
+ */
+export function stillInNote(id: string, stillIn: (StillInRow & { id: string })[] | undefined): string {
+  const p = stillIn?.find((s) => s.id === id);
+  if (!p) return '';
+  if (p.shift?.night) return p.shiftOver ? 'no Out from last night' : 'on last night’s shift';
+  return 'still in from yesterday';
+}
+
 /** "Tue 10 Nov" for 2026-11-10. */
 export const shortDay = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 
