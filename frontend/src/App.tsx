@@ -56,7 +56,7 @@ export function App() {
   } else if (manager && current === 'month') {
     screen = <OwnerMonth go={go} manager />;
   } else if (manager && current === 'claims') {
-    screen = <><div className="top"><h1>Bills</h1></div><OwnerClaims /></>;
+    screen = <><div className="top"><h1>Bills</h1></div><OwnerClaims manager /></>;
   } else {
     screen = current === 'pay' ? <StaffPay /> : <StaffHome me={me} />;
   }

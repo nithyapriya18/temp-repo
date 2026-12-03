@@ -1,33 +1,27 @@
 // Expense claims: staff send a bill (photo, amount, what for); the owner pays it back with salary, marks it paid in
 // cash, or turns it down. Nothing is paid from Roll Call itself.
 import { useCallback, useEffect, useState } from 'react';
-import { api, monthName, rupees } from '../api';
-import { Sheet } from '../ui';
+import { api, rupees } from '../api';
+import { categoryIn, claimStatusIn, shortDateIn } from '../i18n';
+import { Sheet, useT } from '../ui';
 
 export interface ClaimView {
   id: string; userId: string; name?: string; spentOn: string; category: string; amountMinor: number; note: string | null; hasPhoto: boolean;
   status: 'Requested' | 'Approved' | 'Rejected' | 'Paid'; payMonth: string | null; paidInCash: boolean; decisionNote: string | null;
 }
 
-const shortDate = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-const shortMonth = (m: string) => monthName(m).replace(/^(\w{3})\w*/, '$1');
-
-/** "With Feb salary", "Paid in cash", "Turned down: …" */
-function statusLine(c: ClaimView) {
-  if (c.status === 'Requested') return 'Waiting for the owner';
-  if (c.status === 'Rejected') return `Turned down${c.decisionNote ? `: ${c.decisionNote}` : ''}`;
-  if (c.paidInCash) return 'Paid in cash';
-  if (c.status === 'Paid') return `Paid with ${c.payMonth ? shortMonth(c.payMonth) : ''} salary`;
-  return `Comes with ${c.payMonth ? shortMonth(c.payMonth) : 'the next'} salary`;
-}
+// Owner screens stay English; the staff side follows the language picked on My pay (see i18n.ts).
+const shortDate = (iso: string) => shortDateIn('en', iso);
+const statusLine = (c: ClaimView) => claimStatusIn('en', c);
 
 function ClaimCard({ c, owner, onOpen }: { c: ClaimView; owner: boolean; onOpen: () => void }) {
+  const t = useT(owner);
   return (
     <button className="card row" style={{ textAlign: 'left', padding: 12, opacity: c.status === 'Rejected' ? 0.6 : 1 }} onClick={onOpen}>
       <div className="grow">
         <div style={{ fontWeight: 600 }}>{owner ? c.name : c.note}</div>
-        <div className="meta">{c.category} · {shortDate(c.spentOn)}{owner && c.note ? ` · ${c.note}` : ''}{c.hasPhoto ? '' : ' · no bill photo'}</div>
-        <div className="meta" style={{ fontSize: 13 }}>{statusLine(c)}</div>
+        <div className="meta">{categoryIn(t.lang, c.category)} · {shortDateIn(t.lang, c.spentOn)}{owner && c.note ? ` · ${c.note}` : ''}{c.hasPhoto ? '' : ` · ${t('noPhotoShort')}`}</div>
+        <div className="meta" style={{ fontSize: 13 }}>{claimStatusIn(t.lang, c)}</div>
       </div>
       <div className="num" style={{ fontWeight: 700 }}>{rupees(c.amountMinor)}</div>
     </button>
@@ -35,11 +29,13 @@ function ClaimCard({ c, owner, onOpen }: { c: ClaimView; owner: boolean; onOpen:
 }
 
 function BillPhoto({ c, owner }: { c: ClaimView; owner: boolean }) {
-  if (!c.hasPhoto) return <p className="meta" style={{ margin: 0 }}>No bill photo was sent with this claim.</p>;
+  const t = useT(owner);
+  if (!c.hasPhoto) return <p className="meta" style={{ margin: 0 }}>{t('noPhotoSent')}</p>;
   const src = `/api/${owner ? 'owner' : 'me'}/claims/${c.id}/photo`;
+  const what = owner ? c.category.toLowerCase() : categoryIn(t.lang, c.category);
   return (
-    <a href={src} target="_blank" rel="noreferrer" aria-label="Open the bill photo full size">
-      <img src={src} alt={`Bill for ${c.category.toLowerCase()}, ${rupees(c.amountMinor)}`} style={{ width: '100%', maxHeight: 320, objectFit: 'contain', borderRadius: 12, background: 'var(--chip)' }} />
+    <a href={src} target="_blank" rel="noreferrer" aria-label={t('openPhoto')}>
+      <img src={src} alt={t('billAlt', { what, amount: rupees(c.amountMinor) })} style={{ width: '100%', maxHeight: 320, objectFit: 'contain', borderRadius: 12, background: 'var(--chip)' }} />
     </a>
   );
 }
@@ -48,7 +44,7 @@ function BillPhoto({ c, owner }: { c: ClaimView; owner: boolean }) {
 
 interface OwnerData { requests: ClaimView[]; approved: ClaimView[]; done: ClaimView[]; toPayMinor: number; waitingMinor: number }
 
-export function OwnerClaims({ onChanged }: { onChanged?: () => void }) {
+export function OwnerClaims({ onChanged, manager = false }: { onChanged?: () => void; manager?: boolean }) {
   const [d, setD] = useState<OwnerData | null>(null);
   const [error, setError] = useState('');
   const [open, setOpen] = useState<ClaimView | null>(null);
@@ -70,7 +66,9 @@ export function OwnerClaims({ onChanged }: { onChanged?: () => void }) {
       {d.approved.map((c) => <ClaimCard key={c.id} c={c} owner onOpen={() => setOpen(c)} />)}
       {d.done.length > 0 && <button className="link" onClick={() => setShowDone(!showDone)}>{showDone ? 'Hide' : 'Show'} paid and turned down ({d.done.length})</button>}
       {showDone && d.done.map((c) => <ClaimCard key={c.id} c={c} owner onOpen={() => setOpen(c)} />)}
-      <p className="meta" style={{ margin: 0 }}>An approved bill is added to the next salary you haven’t saved yet, on top of take-home, and is fixed when you save that payslip.</p>
+      <p className="meta" style={{ margin: 0 }}>{manager
+        ? 'A bill you approve is added to the next salary the owner hasn’t saved yet, on top of take-home. Your own bills go to the owner.'
+        : 'An approved bill is added to the next salary you haven’t saved yet, on top of take-home, and is fixed when you save that payslip.'}</p>
       {open && <DecideSheet c={open} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); load(); onChanged?.(); }} />}
     </section>
   );
@@ -107,6 +105,7 @@ function DecideSheet({ c, onClose, onSaved }: { c: ClaimView; onClose: () => voi
 interface MineData { today: string; categories: string[]; maxAgeDays: number; claims: ClaimView[]; waitingMinor: number; comingMinor: number }
 
 export function StaffClaims() {
+  const t = useT();
   const [d, setD] = useState<MineData | null>(null);
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
@@ -115,12 +114,12 @@ export function StaffClaims() {
   useEffect(() => { load(); }, [load]);
   if (error) return <div className="error">{error}</div>;
   if (!d) return null;
-  const summary = [d.comingMinor ? `${rupees(d.comingMinor)} comes with your salary` : '', d.waitingMinor ? `${rupees(d.waitingMinor)} waiting` : ''].filter(Boolean).join(' · ');
+  const summary = [d.comingMinor ? t('billsComing', { amount: rupees(d.comingMinor) }) : '', d.waitingMinor ? t('billsWaiting', { amount: rupees(d.waitingMinor) }) : ''].filter(Boolean).join(' · ');
   return (
     <section className="stack" aria-labelledby="my-claims-h">
       <div className="row">
-        <div className="grow"><h2 id="my-claims-h">Bills I paid</h2><div className="meta">{summary || 'Paid for something for the shop? Send the bill.'}</div></div>
-        <button className="btn small" onClick={() => setAdding(true)}>Add bill</button>
+        <div className="grow"><h2 id="my-claims-h">{t('billsH')}</h2><div className="meta">{summary || t('billsEmpty')}</div></div>
+        <button className="btn small" onClick={() => setAdding(true)}>{t('addBill')}</button>
       </div>
       {d.claims.slice(0, 8).map((c) => <ClaimCard key={c.id} c={c} owner={false} onOpen={() => setOpen(c)} />)}
       {adding && <AddSheet d={d} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />}
@@ -130,26 +129,27 @@ export function StaffClaims() {
 }
 
 function MineSheet({ c, onClose, onChanged }: { c: ClaimView; onClose: () => void; onChanged: () => void }) {
+  const t = useT();
   const [error, setError] = useState('');
   const withdraw = async () => {
     try { await api(`/me/claims/${c.id}/withdraw`, {}); onChanged(); } catch (err) { setError((err as Error).message); }
   };
   return (
-    <Sheet title={`${c.category}: ${rupees(c.amountMinor)}`} onClose={onClose}>
-      <p className="meta" style={{ margin: 0 }}>{shortDate(c.spentOn)}{c.note ? ` · ${c.note}` : ''}</p>
+    <Sheet title={`${categoryIn(t.lang, c.category)}: ${rupees(c.amountMinor)}`} onClose={onClose} closeLabel={t('close')}>
+      <p className="meta" style={{ margin: 0 }}>{shortDateIn(t.lang, c.spentOn)}{c.note ? ` · ${c.note}` : ''}</p>
       <BillPhoto c={c} owner={false} />
-      <p style={{ margin: 0 }}>{statusLine(c)}</p>
+      <p style={{ margin: 0 }}>{claimStatusIn(t.lang, c)}</p>
       {error && <div className="error">{error}</div>}
-      {c.status === 'Requested' && <button className="btn soft" onClick={withdraw}>Take it back</button>}
+      {c.status === 'Requested' && <button className="btn soft" onClick={withdraw}>{t('takeItBack')}</button>}
     </Sheet>
   );
 }
 
 /** Shrink a phone photo to at most 1400 px on its long side, as JPEG, so it uploads fast on a weak connection. */
-async function shrink(file: File): Promise<string> {
+async function shrink(file: File, notAPhoto: string): Promise<string> {
   const url = URL.createObjectURL(file);
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = () => reject(new Error('That file isn’t a photo. Take a photo of the bill.')); i.src = url; });
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = () => reject(new Error(notAPhoto)); i.src = url; });
     const scale = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(img.naturalWidth * scale);
@@ -160,6 +160,7 @@ async function shrink(file: File): Promise<string> {
 }
 
 function AddSheet({ d, onClose, onSaved }: { d: MineData; onClose: () => void; onSaved: () => void }) {
+  const t = useT();
   const [f, setF] = useState({ category: d.categories[0] ?? 'Travel', amount: '', spentOn: d.today, note: '' });
   const [photo, setPhoto] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -168,7 +169,7 @@ function AddSheet({ d, onClose, onSaved }: { d: MineData; onClose: () => void; o
     const file = e.target.files?.[0];
     if (!file) return;
     setError('');
-    try { setPhoto(await shrink(file)); } catch (err) { setError((err as Error).message); }
+    try { setPhoto(await shrink(file, t('notAPhoto'))); } catch (err) { setError((err as Error).message); }
   };
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setError(''); setBusy(true);
@@ -176,25 +177,25 @@ function AddSheet({ d, onClose, onSaved }: { d: MineData; onClose: () => void; o
     catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
   return (
-    <Sheet title="Add a bill" onClose={onClose}>
+    <Sheet title={t('addABill')} onClose={onClose} closeLabel={t('close')}>
       <form className="stack" onSubmit={save}>
-        <div className="choices" role="group" aria-label="What was it for">
-          {d.categories.map((c) => <button type="button" key={c} className="choice" aria-pressed={f.category === c} onClick={() => setF({ ...f, category: c })}>{c}</button>)}
+        <div className="choices" role="group" aria-label={t('whatFor')}>
+          {d.categories.map((c) => <button type="button" key={c} className="choice" aria-pressed={f.category === c} onClick={() => setF({ ...f, category: c })}>{categoryIn(t.lang, c)}</button>)}
         </div>
         <div className="row">
-          <label className="field grow"><span>Amount (₹)</span><input id="claimAmount" inputMode="numeric" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} placeholder="450" required /></label>
-          <label className="field grow"><span>Date on the bill</span><input id="claimDate" type="date" value={f.spentOn} max={d.today} onChange={(e) => setF({ ...f, spentOn: e.target.value })} required /></label>
+          <label className="field grow"><span>{t('amountRs')}</span><input id="claimAmount" inputMode="numeric" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} placeholder="450" required /></label>
+          <label className="field grow"><span>{t('billDate')}</span><input id="claimDate" type="date" value={f.spentOn} max={d.today} onChange={(e) => setF({ ...f, spentOn: e.target.value })} required /></label>
         </div>
-        <label className="field"><span>What was it for?</span><input id="claimNote" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} maxLength={120} placeholder="Petrol for deliveries" required /></label>
+        <label className="field"><span>{t('whatFor')}</span><input id="claimNote" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} maxLength={120} placeholder={t('billNotePh')} required /></label>
         <label className="btn soft" style={{ display: 'grid', placeItems: 'center', cursor: 'pointer', position: 'relative' }}>
-          {photo ? 'Take the photo again' : 'Take a photo of the bill'}
+          {photo ? t('retakePhoto') : t('takePhoto')}
           <input type="file" accept="image/*" capture="environment" onChange={pick} style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }} />
         </label>
-        {photo && <img src={photo} alt="Your bill photo" style={{ width: '100%', maxHeight: 220, objectFit: 'contain', borderRadius: 12, background: 'var(--chip)' }} />}
-        {!photo && <p className="meta" style={{ margin: 0 }}>No bill (an auto ride)? You can still send it; the owner decides.</p>}
+        {photo && <img src={photo} alt={t('yourPhoto')} style={{ width: '100%', maxHeight: 220, objectFit: 'contain', borderRadius: 12, background: 'var(--chip)' }} />}
+        {!photo && <p className="meta" style={{ margin: 0 }}>{t('noBillOk')}</p>}
         {error && <div className="error">{error}</div>}
-        <button className="btn" disabled={busy}>{busy ? 'Sending…' : 'Send to owner'}</button>
-        <p className="meta" style={{ margin: 0 }}>Bills from the last {d.maxAgeDays} days. Once approved, the money comes with your salary.</p>
+        <button className="btn" disabled={busy}>{busy ? t('sending') : t('sendToOwner')}</button>
+        <p className="meta" style={{ margin: 0 }}>{t('billsRule', { n: d.maxAgeDays })}</p>
       </form>
     </Sheet>
   );

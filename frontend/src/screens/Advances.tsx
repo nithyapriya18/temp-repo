@@ -1,7 +1,8 @@
 // Advances and loans: the owner gives or approves; staff ask; both see what's left and what comes off next.
 import { useCallback, useEffect, useState } from 'react';
 import { api, monthName, rupees } from '../api';
-import { Sheet } from '../ui';
+import { advancePlanIn, monthNameIn, shortDateIn, shortMonthIn } from '../i18n';
+import { Sheet, useT } from '../ui';
 
 export interface AdvanceView {
   id: string; userId: string; name?: string; amountMinor: number; monthlyRepayMinor: number; startMonth: string; reason: string | null;
@@ -9,36 +10,31 @@ export interface AdvanceView {
   repaidMinor: number; balanceMinor: number; schedule: { month: string; amountMinor: number }[]; repayments: { month: string; amountMinor: number }[];
 }
 
-const shortMonth = (m: string) => monthName(m).replace(/^(\w{3})\w*/, '$1');
 const toRupees = (s: string) => Math.round(Number(s.replace(/[^\d.]/g, '')));
+/** "₹2,000 a month from Jan · last in Mar" (owner wording; staff get advancePlanIn in their language). */
+const planLine = (a: AdvanceView) => advancePlanIn('en', a);
 
-/** "₹2,000 a month from Jan 2027 · ends Mar 2027" */
-function planLine(a: AdvanceView) {
-  if (a.status === 'Repaid') return `Fully repaid${a.repayments.length ? ` in ${shortMonth(a.repayments.at(-1)!.month)}` : ''}`;
-  if (a.status === 'Rejected') return `Turned down${a.decisionNote ? `: ${a.decisionNote}` : ''}`;
-  const end = a.schedule.at(-1)?.month;
-  return `${rupees(a.monthlyRepayMinor)} a month from ${shortMonth(a.schedule[0]?.month ?? a.startMonth)}${end ? ` · last in ${shortMonth(end)}` : ''}`;
-}
-
-function Progress({ a }: { a: AdvanceView }) {
+function Progress({ a, owner }: { a: AdvanceView; owner: boolean }) {
+  const t = useT(owner);
   const pct = a.amountMinor ? Math.min(100, Math.round((a.repaidMinor / a.amountMinor) * 100)) : 0;
   return (
-    <div className="bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${pct}% repaid`}>
+    <div className="bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={t('pctRepaid', { pct })}>
       <span style={{ width: `${pct}%` }} />
     </div>
   );
 }
 
-function Schedule({ a }: { a: AdvanceView }) {
+function Schedule({ a, owner }: { a: AdvanceView; owner: boolean }) {
+  const t = useT(owner);
   const rows = [...a.repayments.map((r) => ({ ...r, done: true })), ...a.schedule.map((s) => ({ ...s, done: false }))];
   if (!rows.length) return null;
   return (
     <div className="stack" style={{ gap: 4 }}>
       {rows.map((r) => (
         <div key={r.month} className="row meta" style={{ fontSize: 13 }}>
-          <span className="grow">{monthName(r.month)}</span>
+          <span className="grow">{owner ? monthName(r.month) : monthNameIn(t.lang, r.month)}</span>
           <span className="num">{rupees(r.amountMinor)}</span>
-          <span style={{ width: 64, textAlign: 'right' }}>{r.done ? 'Taken' : 'Due'}</span>
+          <span style={{ minWidth: 64, textAlign: 'right' }}>{r.done ? t('schedTaken') : t('schedDue')}</span>
         </div>
       ))}
     </div>
@@ -46,20 +42,22 @@ function Schedule({ a }: { a: AdvanceView }) {
 }
 
 function AdvanceCard({ a, owner, onOpen }: { a: AdvanceView; owner: boolean; onOpen: () => void }) {
+  const t = useT(owner);
+  const amount = rupees(a.amountMinor);
   return (
     <button className="card stack" style={{ textAlign: 'left', gap: 6, opacity: a.status === 'Rejected' ? 0.6 : 1 }} onClick={onOpen}>
       <div className="row">
         <div className="grow">
-          <div style={{ fontWeight: 600 }}>{owner ? a.name : a.reason ?? 'Advance'}</div>
-          <div className="meta">{owner && a.reason ? `${a.reason} · ` : ''}{a.status === 'Requested' ? `Asked for ${rupees(a.amountMinor)}` : `${rupees(a.amountMinor)} given${a.givenOn ? ` on ${a.givenOn.slice(8)} ${shortMonth(a.givenOn.slice(0, 7))}` : ''}`}</div>
+          <div style={{ fontWeight: 600 }}>{owner ? a.name : a.reason ?? t('advance')}</div>
+          <div className="meta">{owner && a.reason ? `${a.reason} · ` : ''}{a.status === 'Requested' ? t('askedFor', { amount }) : a.givenOn ? t('givenOn', { amount, date: shortDateIn(t.lang, a.givenOn) }) : t('given', { amount })}</div>
         </div>
         <div style={{ textAlign: 'right' }}>
-          <div className="num" style={{ fontWeight: 700 }}>{a.status === 'Active' ? rupees(a.balanceMinor) : a.status === 'Requested' ? rupees(a.amountMinor) : '—'}</div>
-          <div className="meta">{a.status === 'Active' ? 'left' : a.status === 'Requested' ? 'waiting' : a.status === 'Repaid' ? 'repaid' : 'not given'}</div>
+          <div className="num" style={{ fontWeight: 700 }}>{a.status === 'Active' ? rupees(a.balanceMinor) : a.status === 'Requested' ? amount : '—'}</div>
+          <div className="meta">{t(a.status === 'Active' ? 'advLeft' : a.status === 'Requested' ? 'advWaiting' : a.status === 'Repaid' ? 'advRepaid' : 'advNotGiven')}</div>
         </div>
       </div>
-      {a.status === 'Active' && <Progress a={a} />}
-      <div className="meta" style={{ fontSize: 13 }}>{a.status === 'Requested' ? `Would repay ${rupees(a.monthlyRepayMinor)} a month` : planLine(a)}</div>
+      {a.status === 'Active' && <Progress a={a} owner={owner} />}
+      <div className="meta" style={{ fontSize: 13 }}>{a.status === 'Requested' ? t('wouldRepay', { amount: rupees(a.monthlyRepayMinor) }) : advancePlanIn(t.lang, a)}</div>
     </button>
   );
 }
@@ -99,7 +97,7 @@ export function OwnerAdvances({ onChanged }: { onChanged?: () => void }) {
             <p className="meta" style={{ margin: 0 }}>{open.reason ? `${open.reason} · ` : ''}{planLine(open)}</p>
             <div className="row"><span className="grow">Repaid</span><b className="num">{rupees(open.repaidMinor)}</b></div>
             <div className="row"><span className="grow">Left</span><b className="num">{rupees(open.balanceMinor)}</b></div>
-            <Schedule a={open} />
+            <Schedule a={open} owner />
           </Sheet>)}
     </section>
   );
@@ -174,6 +172,7 @@ function DecideSheet({ a, month, onClose, onSaved }: { a: AdvanceView; month: st
 interface MineData { month: string; advances: AdvanceView[]; owedMinor: number; pending: boolean }
 
 export function StaffAdvances() {
+  const t = useT();
   const [d, setD] = useState<MineData | null>(null);
   const [error, setError] = useState('');
   const [asking, setAsking] = useState(false);
@@ -187,21 +186,21 @@ export function StaffAdvances() {
   return (
     <section className="stack" aria-labelledby="my-adv-h">
       <div className="row">
-        <div className="grow"><h2 id="my-adv-h">Advances</h2>
-          <div className="meta">{d.owedMinor ? `You owe ${rupees(d.owedMinor)}${nextTotal ? ` · ${rupees(nextTotal)} comes off ${shortMonth(next[0].month)} salary` : ''}` : 'You owe nothing'}</div>
+        <div className="grow"><h2 id="my-adv-h">{t('advancesH')}</h2>
+          <div className="meta">{d.owedMinor ? `${t('youOwe', { amount: rupees(d.owedMinor) })}${nextTotal ? ` · ${t('comesOff', { amount: rupees(nextTotal), month: shortMonthIn(t.lang, next[0].month) })}` : ''}` : t('oweNothing')}</div>
         </div>
-        <button className="btn small" disabled={d.pending} onClick={() => setAsking(true)}>{d.pending ? 'Asked' : 'Ask'}</button>
+        <button className="btn small" disabled={d.pending} onClick={() => setAsking(true)}>{d.pending ? t('asked') : t('ask')}</button>
       </div>
       {d.advances.map((a) => <AdvanceCard key={a.id} a={a} owner={false} onOpen={() => setOpen(a)} />)}
       {asking && <AskSheet onClose={() => setAsking(false)} onSaved={() => { setAsking(false); load(); }} />}
       {open && (
-        <Sheet title={`${rupees(open.amountMinor)}${open.reason ? `: ${open.reason}` : ''}`} onClose={() => setOpen(null)}>
-          <p className="meta" style={{ margin: 0 }}>{open.status === 'Requested' ? 'Waiting for the owner to answer.' : planLine(open)}</p>
+        <Sheet title={`${rupees(open.amountMinor)}${open.reason ? `: ${open.reason}` : ''}`} onClose={() => setOpen(null)} closeLabel={t('close')}>
+          <p className="meta" style={{ margin: 0 }}>{open.status === 'Requested' ? t('waitingAnswer') : advancePlanIn(t.lang, open)}</p>
           {(open.status === 'Active' || open.status === 'Repaid') && <>
-            <div className="row"><span className="grow">Paid back</span><b className="num">{rupees(open.repaidMinor)}</b></div>
-            <div className="row"><span className="grow">Left</span><b className="num">{rupees(open.balanceMinor)}</b></div>
+            <div className="row"><span className="grow">{t('paidBack')}</span><b className="num">{rupees(open.repaidMinor)}</b></div>
+            <div className="row"><span className="grow">{t('leftLabel')}</span><b className="num">{rupees(open.balanceMinor)}</b></div>
           </>}
-          <Schedule a={open} />
+          <Schedule a={open} owner={false} />
         </Sheet>
       )}
     </section>
@@ -209,6 +208,7 @@ export function StaffAdvances() {
 }
 
 function AskSheet({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const t = useT();
   const [f, setF] = useState({ amount: '', monthly: '', reason: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -221,14 +221,14 @@ function AskSheet({ onClose, onSaved }: { onClose: () => void; onSaved: () => vo
     catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
   return (
-    <Sheet title="Ask for an advance" onClose={onClose}>
+    <Sheet title={t('askAdvance')} onClose={onClose} closeLabel={t('close')}>
       <form className="stack" onSubmit={save}>
-        <label className="field"><span>How much do you need? (₹)</span><input id="askAmount" inputMode="numeric" value={f.amount} onChange={set('amount')} required /></label>
-        <label className="field"><span>Pay back each month (₹)</span><input id="askMonthly" inputMode="numeric" value={f.monthly} onChange={set('monthly')} required /></label>
-        <label className="field"><span>What is it for?</span><input id="askReason" value={f.reason} onChange={set('reason')} maxLength={120} required /></label>
-        {months > 0 && <p className="meta" style={{ margin: 0 }}>Paid back over {months} month{months === 1 ? '' : 's'}, from your salary. The owner can change the plan when they say yes.</p>}
+        <label className="field"><span>{t('howMuch')}</span><input id="askAmount" inputMode="numeric" value={f.amount} onChange={set('amount')} required /></label>
+        <label className="field"><span>{t('payBackMonthly')}</span><input id="askMonthly" inputMode="numeric" value={f.monthly} onChange={set('monthly')} required /></label>
+        <label className="field"><span>{t('whatFor')}</span><input id="askReason" value={f.reason} onChange={set('reason')} maxLength={120} required /></label>
+        {months > 0 && <p className="meta" style={{ margin: 0 }}>{months === 1 ? t('paybackOne') : t('paybackMany', { n: months })}</p>}
         {error && <div className="error">{error}</div>}
-        <button className="btn" disabled={busy}>{busy ? 'Sending…' : 'Send to owner'}</button>
+        <button className="btn" disabled={busy}>{busy ? t('sending') : t('sendToOwner')}</button>
       </form>
     </Sheet>
   );

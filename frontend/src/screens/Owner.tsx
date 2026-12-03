@@ -140,7 +140,7 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
       </div>
     )}
     {open && <MarkSheet person={open} date={data.date} onClose={() => setOpen(null)} onSaved={load} />}
-    {data.people.length > 0 && <OwnerLeaves weeklyOff={b.weeklyOff} onChanged={load} />}
+    {data.people.length > 0 && <OwnerLeaves weeklyOff={b.weeklyOff} onChanged={load} selfId={manager ? me.user?.id : undefined} />}
   </>;
 }
 

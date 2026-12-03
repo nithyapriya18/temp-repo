@@ -1,7 +1,8 @@
 // Leaves: staff ask, the owner approves or turns down (or records leave directly); both see balances.
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
-import { Sheet } from '../ui';
+import { daysWordIn, leaveHintIn, leaveStatusIn, rangeIn } from '../i18n';
+import { Sheet, useT } from '../ui';
 
 export interface LeaveView {
   /** `days` is what the leave uses: 0.5 for a half day. */
@@ -11,56 +12,49 @@ export interface LeaveView {
 interface Balance { id: string; name: string; paid: boolean; allowance: number; used: number; pending: number; left: number }
 interface LeaveType { id: string; name: string; paid: boolean; paidDaysPerYear: number; isDefault: boolean; active: boolean }
 
-const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const d = (iso: string) => `${Number(iso.slice(8))} ${MON[Number(iso.slice(5, 7)) - 1]}`;
-/** "4 Jan" or "4 to 6 Jan" or "30 Jan to 2 Feb" */
-export const range = (l: { fromDate: string; toDate: string }) =>
-  l.fromDate === l.toDate ? d(l.fromDate) : l.fromDate.slice(0, 7) === l.toDate.slice(0, 7) ? `${Number(l.fromDate.slice(8))} to ${d(l.toDate)}` : `${d(l.fromDate)} to ${d(l.toDate)}`;
-const daysWord = (n: number) => (n === 0.5 ? 'half a day' : `${n} day${n === 1 ? '' : 's'}`);
+// Owner screens stay English; the staff side follows the language picked on My pay (see i18n.ts).
+const range = (l: { fromDate: string; toDate: string }) => rangeIn('en', l);
+const daysWord = (n: number) => daysWordIn('en', n);
+const STATUS = (s: LeaveView['status']) => leaveStatusIn('en', s);
+/** Tells the person how many days of what they picked will be unpaid, before they send it (owner wording). */
+const unpaidHint = (b: Balance | undefined, days: number) => leaveHintIn('en', b, days);
 
 /** "Full day / Half day", shown only when the leave is a single working day. */
-function HalfDayChoice({ half, onChange }: { half: boolean; onChange: (half: boolean) => void }) {
+function HalfDayChoice({ half, onChange, owner }: { half: boolean; onChange: (half: boolean) => void; owner: boolean }) {
+  const t = useT(owner);
   return (
-    <div className="choices" role="group" aria-label="Full or half day">
-      <button type="button" className="choice" aria-pressed={!half} onClick={() => onChange(false)}>Full day</button>
-      <button type="button" className="choice" aria-pressed={half} onClick={() => onChange(true)}>Half day</button>
+    <div className="choices" role="group" aria-label={t('fullOrHalf')}>
+      <button type="button" className="choice" aria-pressed={!half} onClick={() => onChange(false)}>{t('fullDay')}</button>
+      <button type="button" className="choice" aria-pressed={half} onClick={() => onChange(true)}>{t('halfDay')}</button>
     </div>
   );
 }
-const STATUS: Record<LeaveView['status'], string> = { Requested: 'Waiting', Approved: 'Approved', Rejected: 'Turned down', Cancelled: 'Cancelled' };
 
 function LeaveCard({ l, owner, onOpen }: { l: LeaveView; owner: boolean; onOpen: () => void }) {
+  const t = useT(owner);
   return (
     <button className="card row" style={{ textAlign: 'left', padding: 12, opacity: l.status === 'Rejected' || l.status === 'Cancelled' ? 0.6 : 1 }} onClick={onOpen}>
       <div className="grow">
-        <div style={{ fontWeight: 600 }}>{owner ? l.name : `${l.type} leave`}</div>
-        <div className="meta">{owner ? `${l.type} · ` : ''}{range(l)} · {daysWord(l.days)}{l.reason ? ` · ${l.reason}` : ''}</div>
+        <div style={{ fontWeight: 600 }}>{owner ? l.name : t('typeLeave', { type: l.type })}</div>
+        <div className="meta">{owner ? `${l.type} · ` : ''}{rangeIn(t.lang, l)} · {daysWordIn(t.lang, l.days)}{l.reason ? ` · ${l.reason}` : ''}</div>
       </div>
-      <span className={`pill ${l.status === 'Approved' ? 's-Leave' : l.status === 'Requested' ? 's-Late' : 's-Off'}`}>{STATUS[l.status]}</span>
+      <span className={`pill ${l.status === 'Approved' ? 's-Leave' : l.status === 'Requested' ? 's-Late' : 's-Off'}`}>{leaveStatusIn(t.lang, l.status)}</span>
     </button>
   );
 }
 
-function Balances({ list }: { list: Balance[] }) {
+function Balances({ list, owner }: { list: Balance[]; owner: boolean }) {
+  const t = useT(owner);
   return (
     <div className="counts" style={{ gridTemplateColumns: `repeat(${Math.min(list.length, 4)}, minmax(0, 1fr))` }}>
       {list.map((b) => (
         <div key={b.id} className={`count ${b.paid ? 's-Leave' : 's-Off'}`}>
           <b className="num">{b.paid ? b.left : b.used}</b>
-          <span>{b.paid ? `${b.name} left of ${b.allowance}` : `${b.name} taken`}</span>
+          <span>{b.paid ? t('balLeft', { name: b.name, n: b.allowance }) : t('balTaken', { name: b.name })}</span>
         </div>
       ))}
     </div>
   );
-}
-
-/** Tells the person how many days of what they picked will be unpaid, before they send it. */
-function unpaidHint(b: Balance | undefined, days: number) {
-  if (!b || days <= 0) return '';
-  if (!b.paid) return `${daysWord(days)} of unpaid leave: ${days <= 1 ? 'it comes' : 'they come'} off salary.`;
-  const free = Math.max(0, b.left - b.pending);
-  if (days <= free) return `${daysWord(days)}, paid. ${free - days} ${b.name.toLowerCase()} left after this.`;
-  return `${daysWord(days)}: ${free} paid, ${days - free} unpaid (only ${free} ${b.name.toLowerCase()} left this year).`;
 }
 
 /** Working days in a range, skipping the weekly off and the shop's holidays: the same rule the server uses. */
@@ -76,7 +70,8 @@ function countDays(from: string, to: string, weeklyOff: number, holidays: string
 
 interface OwnerData { today: string; holidays: string[]; requests: LeaveView[]; onLeaveToday: LeaveView[]; upcoming: LeaveView[]; past: LeaveView[] }
 
-export function OwnerLeaves({ weeklyOff, onChanged }: { weeklyOff: number; onChanged?: () => void }) {
+/** selfId: set for a manager, who can't record their own leave (the server refuses it), so they're left out of the picker. */
+export function OwnerLeaves({ weeklyOff, onChanged, selfId }: { weeklyOff: number; onChanged?: () => void; selfId?: string }) {
   const [data, setData] = useState<OwnerData | null>(null);
   const [error, setError] = useState('');
   const [open, setOpen] = useState<LeaveView | null>(null);
@@ -102,7 +97,7 @@ export function OwnerLeaves({ weeklyOff, onChanged }: { weeklyOff: number; onCha
       {data.past.length > 0 && <button className="link" onClick={() => setShowPast(!showPast)}>{showPast ? 'Hide' : 'Show'} past leave ({data.past.length})</button>}
       {showPast && data.past.map((l) => <LeaveCard key={l.id} l={l} owner onOpen={() => setOpen(l)} />)}
       {open && <OwnerLeaveSheet l={open} today={data.today} onClose={() => setOpen(null)} onSaved={changed} />}
-      {recording && <RecordSheet weeklyOff={weeklyOff} holidays={data.holidays} today={data.today} onClose={() => setRecording(false)} onSaved={changed} />}
+      {recording && <RecordSheet selfId={selfId} weeklyOff={weeklyOff} holidays={data.holidays} today={data.today} onClose={() => setRecording(false)} onSaved={changed} />}
     </section>
   );
 }
@@ -120,8 +115,8 @@ function OwnerLeaveSheet({ l, today, onClose, onSaved }: { l: LeaveView; today: 
   const mine = bal?.find((b) => b.id === l.leaveTypeId);
   return (
     <Sheet title={`${l.name}: ${l.type} leave`} onClose={onClose}>
-      <p className="meta" style={{ margin: 0 }}>{range(l)} · {daysWord(l.days)}{l.reason ? ` · “${l.reason}”` : ''}{l.status !== 'Requested' ? ` · ${STATUS[l.status]}` : ''}{l.decisionNote ? ` · your note: ${l.decisionNote}` : ''}</p>
-      {bal && bal.length > 0 && <Balances list={bal} />}
+      <p className="meta" style={{ margin: 0 }}>{range(l)} · {daysWord(l.days)}{l.reason ? ` · “${l.reason}”` : ''}{l.status !== 'Requested' ? ` · ${STATUS(l.status)}` : ''}{l.decisionNote ? ` · your note: ${l.decisionNote}` : ''}</p>
+      {bal && bal.length > 0 && <Balances list={bal} owner />}
       {l.status === 'Requested' && <>
         {mine && <p className="meta" style={{ margin: 0 }}>{unpaidHint({ ...mine, pending: Math.max(0, mine.pending - l.days) }, l.days)}</p>}
         <label className="field"><span>Note for {l.name?.split(' ')[0]} (optional)</span><input id="leaveNote" value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} /></label>
@@ -141,7 +136,7 @@ function OwnerLeaveSheet({ l, today, onClose, onSaved }: { l: LeaveView; today: 
 
 interface StaffLite { id: string; name: string; active: boolean }
 
-function RecordSheet({ weeklyOff, holidays, today, onClose, onSaved }: { weeklyOff: number; holidays: string[]; today: string; onClose: () => void; onSaved: () => void }) {
+function RecordSheet({ selfId, weeklyOff, holidays, today, onClose, onSaved }: { selfId?: string; weeklyOff: number; holidays: string[]; today: string; onClose: () => void; onSaved: () => void }) {
   const [staff, setStaff] = useState<StaffLite[]>([]);
   const [types, setTypes] = useState<LeaveType[]>([]);
   const [bal, setBal] = useState<Balance[]>([]);
@@ -149,7 +144,7 @@ function RecordSheet({ weeklyOff, holidays, today, onClose, onSaved }: { weeklyO
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api<{ people: StaffLite[] }>('/owner/staff').then((r) => setStaff(r.people.filter((p) => p.active))).catch((e) => setError(e.message));
+    api<{ people: StaffLite[] }>('/owner/staff').then((r) => setStaff(r.people.filter((p) => p.active && p.id !== selfId))).catch((e) => setError(e.message));
     api<{ types: LeaveType[] }>('/owner/leave-types').then((r) => { const t = r.types.filter((x) => x.active); setTypes(t); setF((v) => ({ ...v, leaveTypeId: t.find((x) => x.isDefault)?.id ?? t[0]?.id ?? '' })); }).catch((e) => setError(e.message));
   }, []);
   useEffect(() => { if (f.userId) api<{ balances: Balance[] }>(`/owner/leaves/balances/${f.userId}?date=${f.fromDate}`).then((r) => setBal(r.balances)).catch(() => setBal([])); }, [f.userId, f.fromDate]);
@@ -176,7 +171,7 @@ function RecordSheet({ weeklyOff, holidays, today, onClose, onSaved }: { weeklyO
           <label className="field grow"><span>From</span><input id="lvFrom" type="date" value={f.fromDate} onChange={set('fromDate')} required /></label>
           <label className="field grow"><span>To</span><input id="lvTo" type="date" value={f.toDate} min={f.fromDate} onChange={set('toDate')} required /></label>
         </div>
-        {f.fromDate === f.toDate && working === 1 && <HalfDayChoice half={half} onChange={setHalf} />}
+        {f.fromDate === f.toDate && working === 1 && <HalfDayChoice half={half} onChange={setHalf} owner />}
         <label className="field"><span>Reason (optional)</span><input id="lvReason" value={f.reason} onChange={set('reason')} maxLength={120} /></label>
         {f.userId && <p className="meta" style={{ margin: 0 }}>{unpaidHint(bal.find((b) => b.id === f.leaveTypeId), days) || 'Those days are all weekly offs.'}</p>}
         {error && <div className="error">{error}</div>}
@@ -228,6 +223,7 @@ export function LeaveTypesCard() {
 interface MineData { today: string; year: string; weeklyOff: number; holidays: string[]; balances: Balance[]; types: { id: string; name: string; paid: boolean }[]; leaves: LeaveView[] }
 
 export function StaffLeaves() {
+  const t = useT();
   const [data, setData] = useState<MineData | null>(null);
   const [error, setError] = useState('');
   const [asking, setAsking] = useState(false);
@@ -246,18 +242,18 @@ export function StaffLeaves() {
   return (
     <section className="stack" aria-labelledby="my-leave-h">
       <div className="row">
-        <div className="grow"><h2 id="my-leave-h">Leave</h2><div className="meta">{data.year}: what you have left</div></div>
-        <button className="btn small" onClick={() => setAsking(true)}>Ask for leave</button>
+        <div className="grow"><h2 id="my-leave-h">{t('leaveH')}</h2><div className="meta">{t('leaveLeft', { year: data.year })}</div></div>
+        <button className="btn small" onClick={() => setAsking(true)}>{t('askLeave')}</button>
       </div>
-      <Balances list={data.balances} />
+      <Balances list={data.balances} owner={false} />
       {data.leaves.slice(0, 8).map((l) => <LeaveCard key={l.id} l={l} owner={false} onOpen={() => { setSheetError(''); setOpen(l); }} />)}
       {asking && <AskLeaveSheet data={data} onClose={() => setAsking(false)} onSaved={() => { setAsking(false); load(); }} />}
       {open && (
-        <Sheet title={`${open.type} leave · ${range(open)}`} onClose={() => setOpen(null)}>
-          <p className="meta" style={{ margin: 0 }}>{daysWord(open.days)} · {STATUS[open.status]}{open.requestedBy === 'Owner' ? ' · recorded by the owner' : ''}{open.reason ? ` · “${open.reason}”` : ''}</p>
-          {open.decisionNote && <p style={{ margin: 0 }}>Owner’s note: {open.decisionNote}</p>}
+        <Sheet title={`${t('typeLeave', { type: open.type })} · ${rangeIn(t.lang, open)}`} onClose={() => setOpen(null)} closeLabel={t('close')}>
+          <p className="meta" style={{ margin: 0 }}>{daysWordIn(t.lang, open.days)} · {leaveStatusIn(t.lang, open.status)}{open.requestedBy === 'Owner' ? ` · ${t('recordedByOwner')}` : ''}{open.reason ? ` · “${open.reason}”` : ''}</p>
+          {open.decisionNote && <p style={{ margin: 0 }}>{t('ownerNote', { note: open.decisionNote })}</p>}
           {sheetError && <div className="error">{sheetError}</div>}
-          {canCancel(open) && <button className="btn soft" disabled={busy} onClick={() => cancel(open)}>{open.status === 'Requested' ? 'Take back my request' : 'Cancel this leave'}</button>}
+          {canCancel(open) && <button className="btn soft" disabled={busy} onClick={() => cancel(open)}>{open.status === 'Requested' ? t('takeBackRequest') : t('cancelLeave')}</button>}
         </Sheet>
       )}
     </section>
@@ -265,6 +261,7 @@ export function StaffLeaves() {
 }
 
 function AskLeaveSheet({ data, onClose, onSaved }: { data: MineData; onClose: () => void; onSaved: () => void }) {
+  const t = useT();
   const [f, setF] = useState({ leaveTypeId: data.types[0]?.id ?? '', fromDate: data.today, toDate: data.today, reason: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -279,20 +276,20 @@ function AskLeaveSheet({ data, onClose, onSaved }: { data: MineData; onClose: ()
     try { await api('/me/leaves', { ...f, halfDay: half }); onSaved(); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
   return (
-    <Sheet title="Ask for leave" onClose={onClose}>
+    <Sheet title={t('askLeave')} onClose={onClose} closeLabel={t('close')}>
       <form className="stack" onSubmit={save}>
-        <div className="choices" role="group" aria-label="Leave type">
-          {data.types.map((t) => <button type="button" key={t.id} className="choice" aria-pressed={f.leaveTypeId === t.id} onClick={() => setF({ ...f, leaveTypeId: t.id })}>{t.name}</button>)}
+        <div className="choices" role="group" aria-label={t('leaveType')}>
+          {data.types.map((x) => <button type="button" key={x.id} className="choice" aria-pressed={f.leaveTypeId === x.id} onClick={() => setF({ ...f, leaveTypeId: x.id })}>{x.name}</button>)}
         </div>
         <div className="row">
-          <label className="field grow"><span>From</span><input id="askFrom" type="date" value={f.fromDate} onChange={set('fromDate')} required /></label>
-          <label className="field grow"><span>To</span><input id="askTo" type="date" value={f.toDate} min={f.fromDate} onChange={set('toDate')} required /></label>
+          <label className="field grow"><span>{t('from')}</span><input id="askFrom" type="date" value={f.fromDate} onChange={set('fromDate')} required /></label>
+          <label className="field grow"><span>{t('to')}</span><input id="askTo" type="date" value={f.toDate} min={f.fromDate} onChange={set('toDate')} required /></label>
         </div>
-        {f.fromDate === f.toDate && working === 1 && <HalfDayChoice half={half} onChange={setHalf} />}
-        <label className="field"><span>Why?</span><input id="askLeaveReason" value={f.reason} onChange={set('reason')} maxLength={120} required minLength={3} placeholder="Fever, family function, travel…" /></label>
-        <p className="meta" style={{ margin: 0 }}>{unpaidHint(data.balances.find((b) => b.id === f.leaveTypeId), days) || 'Those days are all your weekly off.'}</p>
+        {f.fromDate === f.toDate && working === 1 && <HalfDayChoice half={half} onChange={setHalf} owner={false} />}
+        <label className="field"><span>{t('why')}</span><input id="askLeaveReason" value={f.reason} onChange={set('reason')} maxLength={120} required minLength={3} placeholder={t('leaveReasonPh')} /></label>
+        <p className="meta" style={{ margin: 0 }}>{leaveHintIn(t.lang, data.balances.find((b) => b.id === f.leaveTypeId), days) || t('allWeeklyOff')}</p>
         {error && <div className="error">{error}</div>}
-        <button className="btn" disabled={busy || days === 0}>{busy ? 'Sending…' : 'Send to owner'}</button>
+        <button className="btn" disabled={busy || days === 0}>{busy ? t('sending') : t('sendToOwner')}</button>
       </form>
     </Sheet>
   );

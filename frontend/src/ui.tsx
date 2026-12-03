@@ -12,9 +12,13 @@ export function applyLang(l: Lang) {
   try { localStorage.setItem('rc-lang', l); } catch { /* private mode */ }
   listeners.forEach((f) => f());
 }
-/** Re-renders on a language change and returns t(key, vars) for the current language. */
-export function useT() {
-  const l = useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f); }, () => lang);
+/**
+ * Re-renders on a language change and returns t(key, vars) for the current language.
+ * `english` pins it to English: cards shared with the owner's screens pass the owner flag, so owner and manager screens stay English.
+ */
+export function useT(english = false) {
+  const picked = useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f); }, () => lang);
+  const l: Lang = english ? 'en' : picked;
   return Object.assign((key: Key, vars?: Vars) => translate(l, key, vars), { lang: l });
 }
 
