@@ -96,11 +96,15 @@ export async function monthDays(b: Business, users: User[], month: string) {
   ]);
   const today = todayIst();
   const now = timeNowIst();
+  // Today's In closes yesterday on the phone (see outMissing). On the 1st, yesterday is in this month and today isn't.
+  const todayIns = dates.includes(addDays(today, -1)) && !dates.includes(today)
+    ? await prisma.punch.findMany({ where: { userId: { in: ids }, date: today, kind: 'In' }, select: { userId: true, time: true } }) : [];
   const out = new Map<string, MonthDay[]>();
   for (const u of users) {
     // Late and overtime follow the person's current shift (saved payslips keep what they were).
     const shift = shiftOf(b, u.shiftId, shifts);
     const split = nightSplit(shift);
+    const todayIn = punches.find((p) => p.userId === u.id && p.date === today && p.kind === 'In')?.time ?? todayIns.find((p) => p.userId === u.id)?.time;
     out.set(u.id, dates.map((date) => {
       const mark = marks.find((m) => m.userId === u.id && m.date === date);
       const at = (kind: string) => punches.find((p) => p.userId === u.id && p.date === date && p.kind === kind)?.time;
@@ -117,7 +121,7 @@ export async function monthDays(b: Business, users: User[], month: string) {
       if (holiday) day.holiday = holidays.get(date);
       if (dayOff) day.dayOff = true;
       // Came in and never punched out: the owner should add the Out (see outMissing).
-      if (!beforeJoining && outMissing({ date, today, now, shift, status, timeIn, timeOut })) { day.noOut = true; day.timeIn = timeIn; }
+      if (!beforeJoining && outMissing({ date, today, now, shift, status, timeIn, timeOut, todayIn })) { day.noOut = true; day.timeIn = timeIn; }
       // A night shift, or a day-shift Out tapped after midnight: the hours go round midnight.
       const night = crossesMidnight(split, timeIn, timeOut);
       const ot = beforeJoining ? 0 : dayOvertimeMinutes({ timeIn, timeOut, shiftMinutes: shift.minutes, dayOff, mark: mark?.status, night });

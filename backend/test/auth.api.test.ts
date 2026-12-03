@@ -114,5 +114,6 @@ describe('sign in and session messages carry codes', () => {
     expect(last.status).toBe(429);
     expect(last.data).toMatchObject({ code: 'tooManyTries', error: STRINGS.err_tooManyTries.en });
     expect(serverErrorIn('hi', last.data)).toBe(STRINGS.err_tooManyTries.hi);
-  });
+    // Up to ~20 password checks (bcrypt) in a row: under a full parallel run that can pass the 5 s default.
+  }, 60_000);
 });

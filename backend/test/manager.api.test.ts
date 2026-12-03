@@ -38,7 +38,8 @@ async function call<T = any>(jar: Jar | null, path: string, body?: unknown, meth
 async function login(mobile: string): Promise<Jar> {
   const jar = { cookie: '' };
   const r = await call(jar, '/auth/login', { mobile, password: 'demo-pass-123' });
-  expect(r.status).toBe(200);
+  // Says who answered if this ever flakes again (Round 34 saw a 404 here once in three runs).
+  expect(r.status, `login ${mobile} → ${r.status} ${JSON.stringify(r.data)} at ${base}`).toBe(200);
   return jar;
 }
 

@@ -171,6 +171,9 @@ describe('staying past midnight on a day shift, end to end', () => {
     expect((await call<Today>(ravi, '/me/today')).data.lateOut).toBeNull();
     // The owner's board agrees: today has begun for Ravi, so he isn't "still in" from yesterday.
     expect((await call<Board>(owner, '/owner/today')).data.stillIn).toEqual([]);
+    // ...and Month lists Wednesday's missing Out at once, not only from 05:00, so it is never off both screens.
+    const m = await call<{ noOut: { id: string; date: string }[] }>(owner, '/owner/month?month=2026-11');
+    expect(m.data.noOut.map((p) => [p.id, p.date])).toEqual([[raviId, '2026-11-11']]);
   });
 
   it('a night watchman shows as on shift at 03:00, and as "no Out" after his shift ends; gone at 14:00', async () => {
@@ -234,5 +237,25 @@ describe('staying past midnight on a day shift, end to end', () => {
     expect((await call(owner, '/owner/salaries/release', { month: '2026-11', userIds: [raviId] })).status).toBe(200);
     expect((await month()).data.noOut.map((p) => [p.id, p.date])).toEqual([[meenaId, '2026-11-14']]);
     expect(await noOutDays()).toEqual({ [raviId]: 0, [meenaId]: 1 });
+  });
+
+  it('on the 1st before 05:00: an In today moves last month’s open day from Still in to that month’s list', async () => {
+    at('2026-11-20', '10:00');
+    const add = await call<{ id: string }>(owner, '/owner/staff', { name: 'Kiran Desai', mobile: '9655555554', monthlySalaryRupees: 15_000, joiningDate: '2026-11-01' });
+    expect(add.status).toBe(201);
+    const kiranId = add.data.id;
+    const businessId = (await prisma.user.findUniqueOrThrow({ where: { id: kiranId } })).businessId;
+    await prisma.punch.create({ data: { businessId, userId: kiranId, date: '2026-11-30', kind: 'In', time: '09:35', distanceMeters: 5 } });
+    const kiranListed = async () => (await call<{ noOut: { id: string; date: string }[] }>(owner, '/owner/month?month=2026-11')).data.noOut.filter((p) => p.id === kiranId).map((p) => p.date);
+    const kiranStillIn = async () => (await call<Board>(owner, '/owner/today')).data.stillIn.some((p) => p.id === kiranId);
+    // 04:30 on 1 Dec, nothing today yet: his phone can still close Monday, so he is on Still in, not on November's list.
+    at('2026-12-01', '04:30');
+    expect(await kiranStillIn()).toBe(true);
+    expect(await kiranListed()).toEqual([]);
+    // He punches In at 04:35: Still in lets him go and November's list picks up Monday straight away.
+    await prisma.punch.create({ data: { businessId, userId: kiranId, date: '2026-12-01', kind: 'In', time: '04:35', distanceMeters: 5 } });
+    at('2026-12-01', '04:40');
+    expect(await kiranStillIn()).toBe(false);
+    expect(await kiranListed()).toEqual(['2026-11-30']);
   });
 });

@@ -117,14 +117,16 @@ export const nightShiftOver = (now: string, shift: { start: string; minutes: num
 /**
  * A worked day with an In and no Out that the person can no longer close from the phone, so the owner should add the
  * Out: any day before yesterday, or yesterday once the "still in" window has shut (a night shift's split; for a day
- * shift 05:00 or the shift's start). Without the Out the day has no hours: no overtime, and nothing for hourly pay.
+ * shift 05:00 or the shift's start, or as soon as they punch In today, since Punch then stops offering yesterday's Out
+ * and the Today board's "still in" card lets them go). Without the Out the day has no hours: no overtime, and nothing
+ * for hourly pay.
  */
-export function outMissing(p: { date: string; today: string; now: string; shift: { start: string; minutes: number }; status: DayStatus; timeIn?: string | null; timeOut?: string | null }): boolean {
+export function outMissing(p: { date: string; today: string; now: string; shift: { start: string; minutes: number }; status: DayStatus; timeIn?: string | null; timeOut?: string | null; todayIn?: string | null }): boolean {
   if (!p.timeIn || p.timeOut || p.date >= p.today) return false;
   if (p.status !== 'Present' && p.status !== 'Late' && p.status !== 'HalfDay') return false;
   if (p.date === addDays(p.today, -1)) {
     const split = nightSplit(p.shift);
-    if (split != null ? toMinutes(p.now) < split : lateOutOpen(p.now, p.shift)) return false;
+    if (split != null ? toMinutes(p.now) < split : lateOutOpen(p.now, p.shift) && !p.todayIn) return false;
   }
   return true;
 }

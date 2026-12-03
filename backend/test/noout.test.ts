@@ -1,6 +1,6 @@
 // Days with an In and no Out: when the owner should add the Out, and the wording on Month and Salaries.
 import { describe, expect, it } from 'vitest';
-import { outMissing } from '../src/lib/rules.js';
+import { outMissing, stillInFromYesterday } from '../src/lib/rules.js';
 import { noOutLine, noOutPayNote, shortDay } from '../../frontend/src/stillin';
 
 const DAY = { start: '09:30', minutes: 540 };
@@ -31,6 +31,27 @@ describe('outMissing', () => {
     // A 04:00 bakery shift closes the window at 04:00.
     expect(outMissing({ ...y, shift: EARLY, now: '03:59' })).toBe(false);
     expect(outMissing({ ...y, shift: EARLY, now: '04:00' })).toBe(true);
+  });
+
+  it('yesterday on a day shift: at once when they punch In today, since the phone stops offering that Out', () => {
+    const y = { ...base, date: '2026-11-11' };
+    expect(outMissing({ ...y, now: '04:20', todayIn: '04:15' })).toBe(true);
+    expect(outMissing({ ...y, now: '04:20', todayIn: null })).toBe(false);
+    // The Still in card uses the same rule, so the person moves from that card to Month, never off both.
+    expect(stillInFromYesterday({ now: '04:20', shift: DAY, yesterdayIn: '09:35', todayIn: '04:15' })).toBe(false);
+    expect(stillInFromYesterday({ now: '04:20', shift: DAY, yesterdayIn: '09:35' })).toBe(true);
+    // A night shift's early hours sit on yesterday's date: a punch dated today doesn't close it before the split.
+    expect(outMissing({ ...y, shift: NIGHT, timeIn: '22:05', now: '07:00', todayIn: '06:55' })).toBe(false);
+  });
+
+  it('every hour of the early morning, a day-shift person with yesterday open is on exactly one of Still in or Month', () => {
+    for (let h = 0; h < 12; h++) for (const todayIn of [null, '00:30']) {
+      const now = `${String(h).padStart(2, '0')}:45`;
+      if (todayIn && now < todayIn) continue;
+      const still = stillInFromYesterday({ now, shift: DAY, yesterdayIn: '09:35', todayIn });
+      const month = outMissing({ ...base, date: '2026-11-11', now, todayIn });
+      expect(still !== month, `${now} todayIn=${todayIn}`).toBe(true);
+    }
   });
 
   it('yesterday on a night shift: not until the split (14:00 for 22:00 to 06:00)', () => {
