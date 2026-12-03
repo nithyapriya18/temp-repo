@@ -116,6 +116,11 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   release and staff-edit audit, Excel (Staff "Pay (Rs)" + "Paid by"; Payslips "Paid by", "Rate", "Hours paid");
   saved payslips keep the pay type and rate. Demo now has 10 staff: Lakshmi ₹650 a day, Rohan ₹110 an hour (staff
   logins 9000000002 to 9000000011). 248 tests.
+- 4 Dec (night build, round 20): salary register Excel. Salaries → "Salary register for <month> (Excel)": one line
+  per person with paid by, rate, days or hours, pay, overtime, a column per allowance, unpaid cut, gross earned, PT,
+  PF, ESI, advance, total deductions, claims paid back, net, employer PF/ESI and cost to business; a Total line; a
+  status line (figures so far / N of M saved / all saved, final). Matches Salaries to the paisa, and still lists
+  someone paid that month who has since been switched off. 260 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

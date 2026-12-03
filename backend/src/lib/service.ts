@@ -1,5 +1,5 @@
 // Database-backed views: the day board, a month grid, salaries. All rules live in rules.ts.
-import type { Business, User } from '@prisma/client';
+import type { Business, Payslip, User } from '@prisma/client';
 import { prisma } from './db.js';
 import { activeAdvancesByUser } from './advances.js';
 import { claimsForMonth } from './claims.js';
@@ -125,20 +125,11 @@ export async function salaries(b: Business, month: string) {
   const users = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff', active: true, monthlySalaryMinor: { not: null }, OR: [{ joiningDate: null }, { joiningDate: { lte: last } }] }, orderBy: { name: 'asc' } });
   const [days, slips, advances, claims, shifts] = await Promise.all([monthDays(b, users, month), prisma.payslip.findMany({ where: { businessId: b.id, month } }),
     activeAdvancesByUser(b.id), claimsForMonth(b.id, month), listShifts(b.id)]);
-  const rows = [];
+  const rows: SalaryRow[] = [];
   for (const u of users) {
     const slip = slips.find((s) => s.userId === u.id && s.status === 'Released');
-    const common = { userId: u.id, name: u.name, mobile: u.mobile, monthlyMinor: u.monthlySalaryMinor!, released: Boolean(slip), payslipId: slip?.id ?? null };
-    if (slip) {
-      // A saved payslip keeps the pay type and rate it was worked out with.
-      rows.push({ ...common, payType: asPayType(slip.payType), payRateMinor: slip.payRateMinor ?? u.monthlySalaryMinor!, workedMinutes: slip.workedMinutes, grossMinor: slip.grossMinor, workingDays: slip.workingDays, paidDays: slip.paidDays, unpaidDays: slip.unpaidDays,
-        unpaidDeductionMinor: slip.unpaidDeductionMinor, overtimeMinutes: slip.overtimeMinutes, overtimeMinor: slip.overtimeMinor,
-        allowanceMinor: slip.allowanceMinor, allowanceLines: allowanceList(slip.allowanceLines), professionalTaxMinor: slip.professionalTaxMinor,
-        pfMinor: slip.pfMinor, esiMinor: slip.esiMinor, pfEmployerMinor: slip.pfEmployerMinor, esiEmployerMinor: slip.esiEmployerMinor, advanceDeductionMinor: slip.advanceDeductionMinor,
-        advanceLines: [] as { advanceId: string; amountMinor: number }[], reimbursementMinor: slip.reimbursementMinor,
-        claimLines: [] as { claimId: string; amountMinor: number }[], netMinor: slip.netMinor });
-      continue;
-    }
+    if (slip) { rows.push(slipRow(u, slip)); continue; }
+    const common = { userId: u.id, name: u.name, mobile: u.mobile, designation: u.designation, monthlyMinor: u.monthlySalaryMinor!, released: false, payslipId: null as string | null };
     const pay = await payFor(b, u, month, days.get(u.id)!, shiftOf(b, u.shiftId, shifts));
     // Advance repayments come only out of earned pay; claims are the person's own money and are always paid in full.
     const adv = advanceDeductions(advances.get(u.id) ?? [], month, pay.netMinor);
@@ -151,4 +142,28 @@ export async function salaries(b: Business, month: string) {
       advanceLines: adv.lines, reimbursementMinor, claimLines, netMinor: pay.netMinor - adv.totalMinor + reimbursementMinor });
   }
   return rows;
+}
+
+/** A saved payslip as a salary row: it keeps the pay type, rate and every amount it was worked out with. */
+function slipRow(u: User, slip: Payslip) {
+  return { userId: u.id, name: u.name, mobile: u.mobile, designation: u.designation, monthlyMinor: u.monthlySalaryMinor ?? slip.payRateMinor ?? 0, released: true, payslipId: slip.id as string | null,
+    payType: asPayType(slip.payType), payRateMinor: slip.payRateMinor ?? u.monthlySalaryMinor ?? 0, workedMinutes: slip.workedMinutes, grossMinor: slip.grossMinor, workingDays: slip.workingDays, paidDays: slip.paidDays, unpaidDays: slip.unpaidDays,
+    unpaidDeductionMinor: slip.unpaidDeductionMinor, overtimeMinutes: slip.overtimeMinutes, overtimeMinor: slip.overtimeMinor,
+    allowanceMinor: slip.allowanceMinor, allowanceLines: allowanceList(slip.allowanceLines), professionalTaxMinor: slip.professionalTaxMinor,
+    pfMinor: slip.pfMinor, esiMinor: slip.esiMinor, pfEmployerMinor: slip.pfEmployerMinor, esiEmployerMinor: slip.esiEmployerMinor, advanceDeductionMinor: slip.advanceDeductionMinor,
+    advanceLines: [] as { advanceId: string; amountMinor: number }[], reimbursementMinor: slip.reimbursementMinor,
+    claimLines: [] as { claimId: string; amountMinor: number }[], netMinor: slip.netMinor };
+}
+
+/** One person's line on Salaries (and the salary register). */
+export type SalaryRow = ReturnType<typeof slipRow>;
+
+/**
+ * The salary register for a month: everyone on Salaries, plus anyone paid that month (a saved payslip) who has
+ * since been switched off or had their pay taken away, so the register always adds up to what was really paid.
+ */
+export async function registerRows(b: Business, month: string): Promise<SalaryRow[]> {
+  const rows = await salaries(b, month);
+  const others = await prisma.payslip.findMany({ where: { businessId: b.id, month, status: 'Released', userId: { notIn: rows.map((r) => r.userId) } }, include: { user: true } });
+  return [...rows, ...others.map((s) => slipRow(s.user, s))].sort((a, z) => a.name.localeCompare(z.name));
 }

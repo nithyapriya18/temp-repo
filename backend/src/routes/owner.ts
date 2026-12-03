@@ -13,7 +13,8 @@ import { claimListSelect, claimView, payMonthFor, sendPhoto } from '../lib/claim
 import { holidayMap, savedMonths } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveView, overBalance, writeLeaveMarks } from '../lib/leaves.js';
 import { addMinutes, allowanceList, asPayType, PAY_TYPES, payText, type PayType, hoursText, MAX_ALLOWANCES, type Allowance, leaveRangeProblem, MAIN_SHIFT_NAME, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, shiftHoursText, shiftProblem, timeNowIst, todayIst } from '../lib/rules.js';
-import { business, dayBoard, listShifts, monthDays, salaries } from '../lib/service.js';
+import { sendRegister } from '../lib/register.js';
+import { business, dayBoard, listShifts, monthDays, registerRows, salaries } from '../lib/service.js';
 import { isoDate, isoMonth } from '../lib/validate.js';
 
 export const owner = Router();
@@ -304,6 +305,14 @@ owner.get('/salaries', async (req, res) => {
   const b = await business(req.user!.businessId);
   const rows = await salaries(b, month);
   res.json({ month, finished: month < todayIst().slice(0, 7), businessName: b.name, rows, totalMinor: rows.reduce((s, r) => s + r.netMinor, 0) });
+});
+
+// The salary register for one month as Excel: every earning and deduction per person, totals, employer cost.
+owner.get('/salary-register.xlsx', async (req, res) => {
+  const month = isoMonth.safeParse(req.query.month);
+  if (!month.success) return res.status(400).json({ error: 'Pick the month for the salary register.' });
+  const b = await business(req.user!.businessId);
+  await sendRegister(res, b, month.data, await registerRows(b, month.data), month.data < todayIst().slice(0, 7));
 });
 
 owner.post('/salaries/release', async (req, res) => {

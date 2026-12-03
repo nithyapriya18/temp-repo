@@ -235,6 +235,7 @@ export function OwnerSalaries() {
     ))}
     {data.finished && pending.length > 0 && <button className="btn" onClick={() => release(pending.map((r) => r.userId))}>Save all {pending.length} payslips</button>}
     {data.finished && <p className="meta" style={{ margin: 0 }}>Saving a payslip fixes that month for the person: its days can’t change after. WhatsApp opens a ready message for you to send.</p>}
+    {data.rows.length > 0 && <a className="btn soft" href={`/api/owner/salary-register.xlsx?month=${data.month}`} style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}>Salary register for {monthName(data.month)} (Excel)</a>}
     <OwnerAdvances onChanged={load} />
     <OwnerClaims onChanged={load} />
   </>;
