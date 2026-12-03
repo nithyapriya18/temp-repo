@@ -1,5 +1,6 @@
 // Pure rules: dates, lateness, day status, pay. No database here, so all of it is unit-tested.
 // Pay maths carried over from Montessori Management's payroll (Studio NPV, Nov 2026).
+import { msg } from './messages.js';
 
 export type DayStatus = 'Present' | 'Late' | 'HalfDay' | 'Leave' | 'Absent' | 'Off' | 'Holiday' | 'NotYet';
 /** What the owner can mark a day as. A half day (came for half the day) is paid half. */
@@ -499,11 +500,11 @@ export function leaveWorkingDays(from: string, to: string, weeklyOff: number, jo
 
 /** Why a leave range can't be asked for, or null when it can. */
 export function leaveRangeProblem(from: string, to: string, workingDays: number, halfDay = false): string | null {
-  if (to < from) return 'The last day can’t be before the first day.';
-  if (halfDay && from !== to) return 'A half day is one day. Pick the same first and last day.';
-  if (from.slice(0, 4) !== to.slice(0, 4)) return 'Leave can’t cross 31 December. Ask for the days in each year separately.';
-  if (addDays(from, 60) < to) return 'Ask for at most 60 days at a time.';
-  if (workingDays === 0) return 'Those days are all weekly offs or holidays, so no leave is needed.';
+  if (to < from) return msg('leaveBackwards');
+  if (halfDay && from !== to) return msg('leaveHalfOneDay');
+  if (from.slice(0, 4) !== to.slice(0, 4)) return msg('leaveCrossYear');
+  if (addDays(from, 60) < to) return msg('leaveTooLong');
+  if (workingDays === 0) return msg('leaveAllOff');
   return null;
 }
 
@@ -544,10 +545,10 @@ export const CLAIM_MAX_RUPEES = 100_000;
 
 /** Why a claim can't be sent, or null when it can. */
 export function claimProblem(c: { spentOn: string; amountRupees: number }, today: string): string | null {
-  if (!Number.isFinite(c.amountRupees) || c.amountRupees < 1) return 'Enter the amount on the bill.';
-  if (c.amountRupees > CLAIM_MAX_RUPEES) return `Claims above ${rupees(CLAIM_MAX_RUPEES * 100)} need a word with the owner first.`;
-  if (c.spentOn > today) return 'The bill date can’t be in the future.';
-  if (c.spentOn < addDays(today, -CLAIM_MAX_AGE_DAYS)) return `Bills older than ${CLAIM_MAX_AGE_DAYS} days can’t be claimed here. Talk to the owner.`;
+  if (!Number.isFinite(c.amountRupees) || c.amountRupees < 1) return msg('claimAmount');
+  if (c.amountRupees > CLAIM_MAX_RUPEES) return msg('claimTooBig', { amount: rupees(CLAIM_MAX_RUPEES * 100) });
+  if (c.spentOn > today) return msg('claimFuture');
+  if (c.spentOn < addDays(today, -CLAIM_MAX_AGE_DAYS)) return msg('claimTooOld', { days: CLAIM_MAX_AGE_DAYS });
   return null;
 }
 

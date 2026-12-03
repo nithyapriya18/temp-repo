@@ -123,7 +123,10 @@ describe('leaves, end to end', () => {
     expect(r.data.unpaidDays).toBe(0);
     sickId = r.data.id;
     expect(r.data.days).toBe(rules.leaveWorkingDays(nextWork[3], nextWork[5], 0).length);
-    expect((await call(staffJar, '/me/leaves', { leaveTypeId: types.Casual.id, fromDate: nextWork[5], toDate: nextWork[6], reason: 'Wedding' })).status).toBe(409);
+    const clash = await call(staffJar, '/me/leaves', { leaveTypeId: types.Casual.id, fromDate: nextWork[5], toDate: nextWork[6], reason: 'Wedding' });
+    expect(clash.status).toBe(409);
+    // The clash comes back with a code and the raw dates, which the app shows in the person's language.
+    expect(clash.data).toMatchObject({ code: 'leaveWaitingFor', vars: { dates: `${nextWork[3]} to ${nextWork[5]}` } });
     const mine = await call<{ balances: Bal[]; leaves: { id: string; status: string }[] }>(staffJar, '/me/leaves');
     expect(mine.data.leaves.find((l) => l.id === sickId)?.status).toBe('Requested');
   });

@@ -1,6 +1,7 @@
 // Leaves: types and allowances, balances, and turning approved leave into day marks. The maths lives in rules.ts.
 import type { Business, LeaveRequest, LeaveType, Prisma } from '@prisma/client';
 import { prisma } from './db.js';
+import { msg } from './messages.js';
 import { holidaySet } from './holidays.js';
 import { DEFAULT_LEAVE_TYPES, leaveAmount, leaveLeft, leaveWorkingDays, monthsOf, rangesOverlap } from './rules.js';
 
@@ -60,14 +61,14 @@ export class LeaveError extends Error { constructor(public status: number, messa
  */
 export async function checkLeave(b: Business, user: { id: string; name: string; joiningDate: string | null }, typeId: string, from: string, to: string, ignoreId?: string, halfDay = false) {
   const type = await prisma.leaveType.findFirst({ where: { id: typeId, businessId: b.id, active: true } });
-  if (!type) throw new LeaveError(404, 'Pick a leave type.');
-  if (halfDay && from !== to) throw new LeaveError(400, 'A half day is one day. Pick the same first and last day.');
+  if (!type) throw new LeaveError(404, msg('leavePickType'));
+  if (halfDay && from !== to) throw new LeaveError(400, msg('leaveHalfOneDay'));
   const dates = leaveWorkingDays(from, to, b.weeklyOff, user.joiningDate, await holidaySet(b.id, from, to));
   const clash = await prisma.leaveRequest.findMany({ where: { userId: user.id, status: { in: ['Requested', 'Approved'] }, id: ignoreId ? { not: ignoreId } : undefined } });
   const hit = clash.find((c) => rangesOverlap(from, to, c.fromDate, c.toDate));
-  if (hit) throw new LeaveError(409, `${hit.status === 'Approved' ? 'Leave is already approved' : 'A leave request is already waiting'} for ${hit.fromDate === hit.toDate ? hit.fromDate : `${hit.fromDate} to ${hit.toDate}`}.`);
+  if (hit) throw new LeaveError(409, msg(hit.status === 'Approved' ? 'leaveApprovedFor' : 'leaveWaitingFor', { dates: hit.fromDate === hit.toDate ? hit.fromDate : `${hit.fromDate} to ${hit.toDate}` }));
   const saved = await prisma.payslip.findFirst({ where: { userId: user.id, status: 'Released', month: { in: monthsOf(from, to) } } });
-  if (saved) throw new LeaveError(409, `${user.name}’s payslip for ${saved.month} is already saved, so leave in that month can’t change.`);
+  if (saved) throw new LeaveError(409, msg('leaveMonthSaved', { name: user.name, month: saved.month }));
   return { type, dates, amount: leaveAmount({ days: dates.length, halfDay }) };
 }
 
@@ -81,14 +82,14 @@ export async function writeLeaveMarks(tx: Prisma.TransactionClient, r: LeaveRequ
 
 /** Cancels waiting or approved leave. Approved leave's marks are removed, unless a payslip for those months is saved. */
 export async function cancelLeave(r: LeaveRequest & { user: { name: string } }, byUserId: string) {
-  if (r.status !== 'Requested' && r.status !== 'Approved') throw new LeaveError(409, 'This leave is already closed.');
+  if (r.status !== 'Requested' && r.status !== 'Approved') throw new LeaveError(409, msg('leaveClosed'));
   if (r.status === 'Approved') {
     const saved = await prisma.payslip.findFirst({ where: { userId: r.userId, status: 'Released', month: { in: monthsOf(r.fromDate, r.toDate) } } });
-    if (saved) throw new LeaveError(409, `${r.user.name}’s payslip for ${saved.month} is already saved, so this leave can’t be cancelled.`);
+    if (saved) throw new LeaveError(409, msg('leaveCancelSaved', { name: r.user.name, month: saved.month }));
   }
   await prisma.$transaction(async (tx) => {
     const done = await tx.leaveRequest.updateMany({ where: { id: r.id, status: r.status }, data: { status: 'Cancelled', decidedByUserId: byUserId } });
-    if (done.count !== 1) throw new LeaveError(409, 'This leave changed a moment ago. Refresh and try again.');
+    if (done.count !== 1) throw new LeaveError(409, msg('leaveChanged'));
     await tx.dayMark.deleteMany({ where: { leaveRequestId: r.id } });
   });
 }

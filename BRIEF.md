@@ -152,6 +152,10 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   status, Add a bill sheet). Dates and months read in the chosen language. Owner and manager screens stay English.
   Still English: leave type names the owner chose, and server error messages. A manager no longer sees themselves
   in Record leave, and their Bills footnote is in manager wording. 309 tests.
+- 4 Dec (night build, round 28): the server's messages to staff follow the language too: punch refusals (too far,
+  location too rough, late without a reason), and leave, advance and bill refusals. Staff routes answer with a code
+  and values next to the English text; the app shows that message in Hindi, Kannada or Tamil, with dates as words.
+  The phone's own location and "can't reach Roll Call" messages are translated too. Owner screens stay English. 315 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

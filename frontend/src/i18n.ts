@@ -247,6 +247,171 @@ export const STRINGS = {
   catSupplies: e('Supplies', 'सामान', 'ಸಾಮಗ್ರಿ', 'பொருட்கள்'),
   catPhone: e('Phone', 'फ़ोन', 'ಫೋನ್', 'போன்'),
   catOther: e('Other', 'अन्य', 'ಇತರೆ', 'மற்றவை'),
+
+  // Messages the server answers with (backend/src/lib/messages.ts). The English line must stay word for word the server's
+  // template (a test checks it). {dates} and {month} arrive as ISO dates and are shown in the person's language.
+  err_noLocation: e('Your phone didn’t share a location. Allow location for this site and try again.',
+    'आपके फ़ोन ने लोकेशन नहीं भेजी। इस साइट के लिए लोकेशन चालू करें और फिर से कोशिश करें।',
+    'ನಿಮ್ಮ ಫೋನ್ ಸ್ಥಳವನ್ನು ಕಳುಹಿಸಲಿಲ್ಲ. ಈ ಸೈಟ್‌ಗೆ ಸ್ಥಳ ಅನುಮತಿ ನೀಡಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+    'உங்கள் போன் இருப்பிடத்தை அனுப்பவில்லை. இந்தத் தளத்துக்கு இருப்பிட அனுமதி கொடுத்து மீண்டும் முயலுங்கள்.'),
+  err_noShopLocation: e('The owner hasn’t set the shop location yet. Ask them to open Settings and set it.',
+    'मालिक ने अभी दुकान की लोकेशन सेट नहीं की है। उनसे सेटिंग्स खोलकर सेट करने को कहें।',
+    'ಮಾಲೀಕರು ಇನ್ನೂ ಅಂಗಡಿಯ ಸ್ಥಳವನ್ನು ಹೊಂದಿಸಿಲ್ಲ. ಸೆಟ್ಟಿಂಗ್ಸ್ ತೆರೆದು ಹೊಂದಿಸಲು ಅವರಿಗೆ ಹೇಳಿ.',
+    'உரிமையாளர் இன்னும் கடையின் இருப்பிடத்தை அமைக்கவில்லை. அமைப்புகளைத் திறந்து அமைக்கச் சொல்லுங்கள்.'),
+  err_stepDone: e('That step is already done. Pull down to refresh.',
+    'यह क़दम पहले ही हो चुका है। रिफ़्रेश करने के लिए नीचे खींचें।',
+    'ಈ ಹಂತ ಈಗಾಗಲೇ ಆಗಿದೆ. ರಿಫ್ರೆಶ್ ಮಾಡಲು ಕೆಳಗೆ ಎಳೆಯಿರಿ.',
+    'இந்தப் படி ஏற்கனவே முடிந்தது. புதுப்பிக்கக் கீழே இழுங்கள்.'),
+  err_tooRough: e('Your phone’s location is too rough right now. Step near a window or outside, wait a few seconds and tap again.',
+    'अभी आपके फ़ोन की लोकेशन साफ़ नहीं है। खिड़की के पास या बाहर जाएँ, कुछ सेकंड रुकें और फिर दबाएँ।',
+    'ಈಗ ನಿಮ್ಮ ಫೋನ್‌ನ ಸ್ಥಳ ಸರಿಯಾಗಿ ಸಿಗುತ್ತಿಲ್ಲ. ಕಿಟಕಿಯ ಬಳಿ ಅಥವಾ ಹೊರಗೆ ಹೋಗಿ, ಕೆಲವು ಸೆಕೆಂಡು ಕಾದು ಮತ್ತೆ ಒತ್ತಿ.',
+    'இப்போது உங்கள் போனின் இருப்பிடம் துல்லியமாக இல்லை. ஜன்னல் அருகே அல்லது வெளியே சென்று, சில வினாடிகள் காத்திருந்து மீண்டும் தட்டுங்கள்.'),
+  err_outside: e('You’re {distance} m from the shop. You can punch within {radius} m.',
+    'आप दुकान से {distance} मी. दूर हैं। आप {radius} मी. के अंदर पंच कर सकते हैं।',
+    'ನೀವು ಅಂಗಡಿಯಿಂದ {distance} ಮೀ. ದೂರದಲ್ಲಿದ್ದೀರಿ. {radius} ಮೀ. ಒಳಗೆ ಪಂಚ್ ಮಾಡಬಹುದು.',
+    'நீங்கள் கடையிலிருந்து {distance} மீ. தொலைவில் இருக்கிறீர்கள். {radius} மீ.க்குள் பஞ்ச் செய்யலாம்.'),
+  err_lateNeedReason: e('You’re late today. Pick or type a reason so the owner knows.',
+    'आज आप देर से हैं। वजह चुनें या लिखें ताकि मालिक को पता रहे।',
+    'ಇಂದು ನೀವು ತಡವಾಗಿದ್ದೀರಿ. ಮಾಲೀಕರಿಗೆ ತಿಳಿಯಲು ಕಾರಣ ಆರಿಸಿ ಅಥವಾ ಬರೆಯಿರಿ.',
+    'இன்று நீங்கள் தாமதம். உரிமையாளருக்குத் தெரிய ஒரு காரணத்தைத் தேர்ந்தெடுங்கள் அல்லது எழுதுங்கள்.'),
+  err_advanceForm: e('Enter how much you need (at least ₹100), how much to repay each month, and why.',
+    'कितने पैसे चाहिए (कम से कम ₹100), हर महीने कितना लौटाएँगे, और क्यों, यह भरें।',
+    'ಎಷ್ಟು ಬೇಕು (ಕನಿಷ್ಠ ₹100), ಪ್ರತಿ ತಿಂಗಳು ಎಷ್ಟು ಹಿಂತಿರುಗಿಸುತ್ತೀರಿ ಮತ್ತು ಏಕೆ ಎಂದು ತುಂಬಿ.',
+    'எவ்வளவு வேண்டும் (குறைந்தது ₹100), மாதம் எவ்வளவு திருப்பித் தருவீர்கள், ஏன் என்பதை நிரப்புங்கள்.'),
+  err_advanceMonthlyTooBig: e('The monthly repayment can’t be more than the advance.',
+    'हर महीने की वापसी एडवांस से ज़्यादा नहीं हो सकती।',
+    'ತಿಂಗಳ ಮರುಪಾವತಿ ಮುಂಗಡಕ್ಕಿಂತ ಹೆಚ್ಚು ಇರಬಾರದು.',
+    'மாதத் தவணை முன்பணத்தை விட அதிகமாக இருக்கக்கூடாது.'),
+  err_advanceWaiting: e('You already have a request waiting. The owner will answer it first.',
+    'आपकी एक माँग पहले से रुकी हुई है। मालिक पहले उसका जवाब देंगे।',
+    'ನಿಮ್ಮ ಒಂದು ಕೋರಿಕೆ ಈಗಾಗಲೇ ಕಾಯುತ್ತಿದೆ. ಮಾಲೀಕರು ಮೊದಲು ಅದಕ್ಕೆ ಉತ್ತರಿಸುತ್ತಾರೆ.',
+    'உங்கள் ஒரு கோரிக்கை ஏற்கனவே காத்திருக்கிறது. உரிமையாளர் முதலில் அதற்குப் பதில் சொல்வார்.'),
+  err_leaveForm: e('Pick the leave type, the days, and say why.',
+    'छुट्टी का प्रकार और दिन चुनें, और वजह बताएँ।',
+    'ರಜೆಯ ಬಗೆ ಮತ್ತು ದಿನಗಳನ್ನು ಆರಿಸಿ, ಕಾರಣ ತಿಳಿಸಿ.',
+    'விடுப்பு வகையையும் நாட்களையும் தேர்ந்தெடுத்து, காரணத்தைச் சொல்லுங்கள்.'),
+  err_leaveTooFarBack: e('For leave more than a week back, ask the owner to mark it.',
+    'एक हफ़्ते से पुरानी छुट्टी के लिए मालिक से दर्ज करने को कहें।',
+    'ಒಂದು ವಾರಕ್ಕಿಂತ ಹಿಂದಿನ ರಜೆಗೆ ಮಾಲೀಕರಿಗೆ ಗುರುತಿಸಲು ಹೇಳಿ.',
+    'ஒரு வாரத்துக்கு முந்தைய விடுப்புக்கு உரிமையாளரிடம் பதிவு செய்யச் சொல்லுங்கள்.'),
+  err_leaveGone: e('That leave isn’t there any more.',
+    'वह छुट्टी अब मौजूद नहीं है।',
+    'ಆ ರಜೆ ಈಗ ಇಲ್ಲ.',
+    'அந்த விடுப்பு இப்போது இல்லை.'),
+  err_leaveStarted: e('This leave has already started. Ask the owner to change it.',
+    'यह छुट्टी शुरू हो चुकी है। बदलने के लिए मालिक से कहें।',
+    'ಈ ರಜೆ ಈಗಾಗಲೇ ಶುರುವಾಗಿದೆ. ಬದಲಿಸಲು ಮಾಲೀಕರಿಗೆ ಹೇಳಿ.',
+    'இந்த விடுப்பு ஏற்கனவே தொடங்கிவிட்டது. மாற்ற உரிமையாளரிடம் சொல்லுங்கள்.'),
+  err_leaveBackwards: e('The last day can’t be before the first day.',
+    'आख़िरी दिन पहले दिन से पहले नहीं हो सकता।',
+    'ಕೊನೆಯ ದಿನ ಮೊದಲ ದಿನಕ್ಕಿಂತ ಮುಂಚೆ ಇರಬಾರದು.',
+    'கடைசி நாள் முதல் நாளுக்கு முன் இருக்கக்கூடாது.'),
+  err_leaveHalfOneDay: e('A half day is one day. Pick the same first and last day.',
+    'आधा दिन एक ही दिन का होता है। पहला और आख़िरी दिन एक ही चुनें।',
+    'ಅರ್ಧ ದಿನ ಒಂದೇ ದಿನ. ಮೊದಲ ಮತ್ತು ಕೊನೆಯ ದಿನ ಒಂದೇ ಆರಿಸಿ.',
+    'அரை நாள் என்பது ஒரே நாள். முதல் மற்றும் கடைசி நாளை ஒன்றாகத் தேர்ந்தெடுங்கள்.'),
+  err_leaveCrossYear: e('Leave can’t cross 31 December. Ask for the days in each year separately.',
+    'छुट्टी 31 दिसंबर के पार नहीं जा सकती। हर साल के दिन अलग-अलग माँगें।',
+    'ರಜೆ 31 ಡಿಸೆಂಬರ್ ದಾಟಬಾರದು. ಪ್ರತಿ ವರ್ಷದ ದಿನಗಳನ್ನು ಬೇರೆ ಬೇರೆಯಾಗಿ ಕೇಳಿ.',
+    'விடுப்பு 31 டிசம்பரைத் தாண்டக்கூடாது. ஒவ்வொரு ஆண்டின் நாட்களையும் தனியாகக் கேளுங்கள்.'),
+  err_leaveTooLong: e('Ask for at most 60 days at a time.',
+    'एक बार में ज़्यादा से ज़्यादा 60 दिन माँगें।',
+    'ಒಮ್ಮೆಗೆ ಗರಿಷ್ಠ 60 ದಿನ ಕೇಳಿ.',
+    'ஒரே முறை அதிகபட்சம் 60 நாட்கள் கேளுங்கள்.'),
+  err_leaveAllOff: e('Those days are all weekly offs or holidays, so no leave is needed.',
+    'वे सभी दिन साप्ताहिक छुट्टी या त्योहार के हैं, इसलिए छुट्टी की ज़रूरत नहीं।',
+    'ಆ ಎಲ್ಲ ದಿನಗಳು ವಾರದ ರಜೆ ಅಥವಾ ಹಬ್ಬದ ರಜೆ, ಆದ್ದರಿಂದ ರಜೆ ಬೇಕಿಲ್ಲ.',
+    'அந்த நாட்கள் அனைத்தும் வார ஓய்வு அல்லது விடுமுறை நாட்கள், அதனால் விடுப்பு தேவையில்லை.'),
+  err_leavePickType: e('Pick a leave type.',
+    'छुट्टी का प्रकार चुनें।',
+    'ರಜೆಯ ಬಗೆ ಆರಿಸಿ.',
+    'விடுப்பு வகையைத் தேர்ந்தெடுங்கள்.'),
+  err_leaveApprovedFor: e('Leave is already approved for {dates}.',
+    '{dates} के लिए छुट्टी पहले से मंज़ूर है।',
+    '{dates} ಕ್ಕೆ ರಜೆ ಈಗಾಗಲೇ ಮಂಜೂರಾಗಿದೆ.',
+    '{dates} க்கு விடுப்பு ஏற்கனவே அனுமதிக்கப்பட்டுள்ளது.'),
+  err_leaveWaitingFor: e('A leave request is already waiting for {dates}.',
+    '{dates} के लिए छुट्टी की माँग पहले से रुकी हुई है।',
+    '{dates} ಕ್ಕೆ ರಜೆ ಕೋರಿಕೆ ಈಗಾಗಲೇ ಕಾಯುತ್ತಿದೆ.',
+    '{dates} க்கு விடுப்புக் கோரிக்கை ஏற்கனவே காத்திருக்கிறது.'),
+  err_leaveMonthSaved: e('{name}’s payslip for {month} is already saved, so leave in that month can’t change.',
+    '{name} की {month} की पे-स्लिप सेव हो चुकी है, इसलिए उस महीने की छुट्टी नहीं बदल सकती।',
+    '{name} ಅವರ {month} ಸಂಬಳ ಚೀಟಿ ಈಗಾಗಲೇ ಉಳಿಸಲಾಗಿದೆ, ಆದ್ದರಿಂದ ಆ ತಿಂಗಳ ರಜೆ ಬದಲಾಗದು.',
+    '{name} அவர்களின் {month} சம்பளச் சீட்டு ஏற்கனவே சேமிக்கப்பட்டது, அதனால் அந்த மாத விடுப்பை மாற்ற முடியாது.'),
+  err_leaveCancelSaved: e('{name}’s payslip for {month} is already saved, so this leave can’t be cancelled.',
+    '{name} की {month} की पे-स्लिप सेव हो चुकी है, इसलिए यह छुट्टी रद्द नहीं हो सकती।',
+    '{name} ಅವರ {month} ಸಂಬಳ ಚೀಟಿ ಈಗಾಗಲೇ ಉಳಿಸಲಾಗಿದೆ, ಆದ್ದರಿಂದ ಈ ರಜೆ ರದ್ದು ಮಾಡಲಾಗದು.',
+    '{name} அவர்களின் {month} சம்பளச் சீட்டு ஏற்கனவே சேமிக்கப்பட்டது, அதனால் இந்த விடுப்பை ரத்து செய்ய முடியாது.'),
+  err_leaveClosed: e('This leave is already closed.',
+    'यह छुट्टी पहले ही बंद हो चुकी है।',
+    'ಈ ರಜೆ ಈಗಾಗಲೇ ಮುಗಿದಿದೆ.',
+    'இந்த விடுப்பு ஏற்கனவே முடிக்கப்பட்டது.'),
+  err_leaveChanged: e('This leave changed a moment ago. Refresh and try again.',
+    'यह छुट्टी अभी-अभी बदली है। रिफ़्रेश करके फिर से कोशिश करें।',
+    'ಈ ರಜೆ ಈಗಷ್ಟೇ ಬದಲಾಗಿದೆ. ರಿಫ್ರೆಶ್ ಮಾಡಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+    'இந்த விடுப்பு சற்று முன் மாறியது. புதுப்பித்து மீண்டும் முயலுங்கள்.'),
+  err_claimForm: e('Enter the amount, the date on the bill, what it was for, and a short note.',
+    'रक़म, बिल की तारीख़, किस चीज़ का था, और छोटा-सा नोट भरें।',
+    'ಮೊತ್ತ, ಬಿಲ್‌ನ ದಿನಾಂಕ, ಯಾವುದಕ್ಕೆ ಮತ್ತು ಒಂದು ಚಿಕ್ಕ ಟಿಪ್ಪಣಿ ತುಂಬಿ.',
+    'தொகை, பில் தேதி, எதற்காக, ஒரு சிறு குறிப்பு ஆகியவற்றை நிரப்புங்கள்.'),
+  err_claimAmount: e('Enter the amount on the bill.',
+    'बिल की रक़म भरें।',
+    'ಬಿಲ್‌ನ ಮೊತ್ತ ತುಂಬಿ.',
+    'பில் தொகையை நிரப்புங்கள்.'),
+  err_claimTooBig: e('Claims above {amount} need a word with the owner first.',
+    '{amount} से ज़्यादा के बिल के लिए पहले मालिक से बात करें।',
+    '{amount} ಕ್ಕಿಂತ ಹೆಚ್ಚಿನ ಬಿಲ್‌ಗೆ ಮೊದಲು ಮಾಲೀಕರ ಜೊತೆ ಮಾತನಾಡಿ.',
+    '{amount} க்கு மேலான பில்லுக்கு முதலில் உரிமையாளரிடம் பேசுங்கள்.'),
+  err_claimFuture: e('The bill date can’t be in the future.',
+    'बिल की तारीख़ आगे की नहीं हो सकती।',
+    'ಬಿಲ್‌ನ ದಿನಾಂಕ ಮುಂದಿನದು ಆಗಿರಬಾರದು.',
+    'பில் தேதி எதிர்காலத்தில் இருக்கக்கூடாது.'),
+  err_claimTooOld: e('Bills older than {days} days can’t be claimed here. Talk to the owner.',
+    '{days} दिन से पुराने बिल यहाँ नहीं भेजे जा सकते। मालिक से बात करें।',
+    '{days} ದಿನಕ್ಕಿಂತ ಹಳೆಯ ಬಿಲ್‌ಗಳನ್ನು ಇಲ್ಲಿ ಕೇಳಲಾಗದು. ಮಾಲೀಕರ ಜೊತೆ ಮಾತನಾಡಿ.',
+    '{days} நாட்களுக்கு மேல் பழைய பில்களை இங்கே கேட்க முடியாது. உரிமையாளரிடம் பேசுங்கள்.'),
+  err_claimAnswered: e('The owner has already answered this claim.',
+    'मालिक इस बिल का जवाब दे चुके हैं।',
+    'ಮಾಲೀಕರು ಈ ಬಿಲ್‌ಗೆ ಈಗಾಗಲೇ ಉತ್ತರಿಸಿದ್ದಾರೆ.',
+    'உரிமையாளர் இந்த பில்லுக்கு ஏற்கனவே பதில் சொல்லிவிட்டார்.'),
+  err_photoBroken: e('The bill photo didn’t come through. Take it again.',
+    'बिल की फ़ोटो नहीं पहुँची। फिर से लें।',
+    'ಬಿಲ್ ಫೋಟೋ ಬಂದಿಲ್ಲ. ಮತ್ತೆ ತೆಗೆಯಿರಿ.',
+    'பில் புகைப்படம் வந்து சேரவில்லை. மீண்டும் எடுங்கள்.'),
+  err_photoTooLarge: e('The bill photo is too large. Take it again a little further away.',
+    'बिल की फ़ोटो बहुत बड़ी है। थोड़ा दूर से फिर से लें।',
+    'ಬಿಲ್ ಫೋಟೋ ತುಂಬಾ ದೊಡ್ಡದು. ಸ್ವಲ್ಪ ದೂರದಿಂದ ಮತ್ತೆ ತೆಗೆಯಿರಿ.',
+    'பில் புகைப்படம் மிகப் பெரியது. சற்றுத் தொலைவிலிருந்து மீண்டும் எடுங்கள்.'),
+  err_photoType: e('Send the bill as a photo (JPEG, PNG or WebP).',
+    'बिल को फ़ोटो के रूप में भेजें (JPEG, PNG या WebP)।',
+    'ಬಿಲ್ ಅನ್ನು ಫೋಟೋ ಆಗಿ ಕಳುಹಿಸಿ (JPEG, PNG ಅಥವಾ WebP).',
+    'பில்லைப் புகைப்படமாக அனுப்புங்கள் (JPEG, PNG அல்லது WebP).'),
+  err_noBillPhoto: e('No bill photo for this claim.',
+    'इस बिल की कोई फ़ोटो नहीं है।',
+    'ಈ ಬಿಲ್‌ಗೆ ಫೋಟೋ ಇಲ್ಲ.',
+    'இந்த பில்லுக்குப் புகைப்படம் இல்லை.'),
+  err_payslipNotFound: e('Payslip not found.',
+    'पे-स्लिप नहीं मिली।',
+    'ಸಂಬಳ ಚೀಟಿ ಸಿಗಲಿಲ್ಲ.',
+    'சம்பளச் சீட்டு கிடைக்கவில்லை.'),
+
+  // Problems the app finds on the phone itself
+  errOffline: e('Couldn’t reach Roll Call. Check your internet and try again.',
+    'Roll Call तक नहीं पहुँच सके। इंटरनेट देखें और फिर से कोशिश करें।',
+    'Roll Call ತಲುಪಲಾಗಲಿಲ್ಲ. ಇಂಟರ್ನೆಟ್ ನೋಡಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+    'Roll Call-ஐ அடைய முடியவில்லை. இணையத்தைச் சரிபார்த்து மீண்டும் முயலுங்கள்.'),
+  errNoGeo: e('This phone’s browser can’t share a location. Try Chrome or Safari.',
+    'इस फ़ोन का ब्राउज़र लोकेशन नहीं भेज सकता। Chrome या Safari आज़माएँ।',
+    'ಈ ಫೋನ್‌ನ ಬ್ರೌಸರ್ ಸ್ಥಳ ಕಳುಹಿಸಲಾಗದು. Chrome ಅಥವಾ Safari ಬಳಸಿ.',
+    'இந்த போனின் பிரவுசரால் இருப்பிடத்தை அனுப்ப முடியாது. Chrome அல்லது Safari பயன்படுத்துங்கள்.'),
+  errGeoBlocked: e('Location is blocked for Roll Call. Open your browser’s site settings, allow Location, and tap again.',
+    'Roll Call के लिए लोकेशन बंद है। ब्राउज़र की साइट सेटिंग्स खोलें, लोकेशन चालू करें और फिर दबाएँ।',
+    'Roll Call ಗೆ ಸ್ಥಳ ತಡೆಯಲಾಗಿದೆ. ಬ್ರೌಸರ್‌ನ ಸೈಟ್ ಸೆಟ್ಟಿಂಗ್ಸ್ ತೆರೆದು, ಸ್ಥಳ ಅನುಮತಿಸಿ ಮತ್ತೆ ಒತ್ತಿ.',
+    'Roll Call-க்கு இருப்பிடம் தடுக்கப்பட்டுள்ளது. பிரவுசரின் தள அமைப்புகளைத் திறந்து, இருப்பிடத்தை அனுமதித்து மீண்டும் தட்டுங்கள்.'),
+  errGeoFailed: e('Couldn’t get your location. Step near a window or outside and tap again.',
+    'आपकी लोकेशन नहीं मिली। खिड़की के पास या बाहर जाकर फिर दबाएँ।',
+    'ನಿಮ್ಮ ಸ್ಥಳ ಸಿಗಲಿಲ್ಲ. ಕಿಟಕಿಯ ಬಳಿ ಅಥವಾ ಹೊರಗೆ ಹೋಗಿ ಮತ್ತೆ ಒತ್ತಿ.',
+    'உங்கள் இருப்பிடம் கிடைக்கவில்லை. ஜன்னல் அருகே அல்லது வெளியே சென்று மீண்டும் தட்டுங்கள்.'),
 } satisfies Record<string, Entry>;
 
 export type Key = keyof typeof STRINGS;
@@ -329,4 +494,33 @@ export function advancePlanIn(lang: Lang, a: { status: 'Requested' | 'Active' | 
   if (a.status === 'Rejected') return a.decisionNote ? translate(lang, 'turnedDownNote', { note: a.decisionNote }) : translate(lang, 'stTurnedDown');
   const end = a.schedule.at(-1)?.month;
   return translate(lang, 'planFrom', { amount: rs(a.monthlyRepayMinor), month: shortMonthIn(lang, a.schedule[0]?.month ?? a.startMonth) }) + (end ? translate(lang, 'planLast', { month: shortMonthIn(lang, end) }) : '');
+}
+
+// ---------------------------------------------------------------- Server messages
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_MONTH = /^\d{4}-\d{2}$/;
+/** Shows the server's raw values readably: "2026-11-10 to 2026-11-12" becomes "10 to 12 Nov", "2026-11" becomes "November 2026". */
+function serverVar(lang: Lang, key: string, value: string | number): string | number {
+  const v = String(value);
+  if (key === 'dates') {
+    const [fromDate, toDate = fromDate] = v.split(' to ');
+    if (ISO_DAY.test(fromDate) && ISO_DAY.test(toDate)) return rangeIn(lang, { fromDate, toDate });
+  }
+  if (key === 'month' && ISO_MONTH.test(v)) return monthNameIn(lang, v);
+  return value;
+}
+
+/**
+ * What to show for a failed call: the err_<code> line in the person's language when the server sent a code we know,
+ * otherwise the server's own English text, otherwise "couldn't reach Roll Call".
+ */
+export function serverErrorIn(lang: Lang, data: { error?: unknown; code?: unknown; vars?: unknown }): string {
+  const key = `err_${String(data.code)}`;
+  if (typeof data.code === 'string' && key in STRINGS) {
+    const raw = data.vars && typeof data.vars === 'object' ? (data.vars as Record<string, string | number>) : {};
+    const vars = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, serverVar(lang, k, v)]));
+    return translate(lang, key as Key, vars);
+  }
+  return typeof data.error === 'string' && data.error ? data.error : translate(lang, 'errOffline');
 }

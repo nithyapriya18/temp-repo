@@ -39,7 +39,7 @@ export function StaffHome({ me }: { me: Me }) {
     if (!t?.next) return;
     setBusy(true); setError('');
     try {
-      const pos = await readLocation();
+      const pos = await readLocation(tr.lang);
       await api('/me/punch', { kind: t.next, ...pos, lateReason });
       setAskReason(false); setReason('');
       await load();

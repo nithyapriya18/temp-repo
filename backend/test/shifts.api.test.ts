@@ -173,12 +173,22 @@ describe('shifts, end to end', () => {
     const b = await call<{ needReason?: boolean }>(bilalJar, '/me/punch', punch);
     expect(b.status).toBe(422);
     expect(b.data.needReason).toBe(true);
+    // Staff answers carry a message code, so the app can show them in the person's language.
+    expect(b.data).toMatchObject({ code: 'lateNeedReason', vars: {}, error: 'You’re late today. Pick or type a reason so the owner knows.' });
     // Dots and spaces aren't a reason; a reason typed in Hindi is (it has no ASCII letters at all).
     expect((await call<{ needReason?: boolean }>(bilalJar, '/me/punch', { ...punch, lateReason: ' . . ' })).data.needReason).toBe(true);
     const hindi = await call<{ late: boolean }>(bilalJar, '/me/punch', { ...punch, lateReason: 'बस देर से आई' });
     expect(hindi.status).toBe(201);
     expect(hindi.data.late).toBe(true);
     expect((await prisma.punch.findFirst({ where: { userId: bilal, kind: 'In', date: today } }))?.lateReason).toBe('बस देर से आई');
+    // Punching In twice, and a lunch punch from far away, come back with their codes and values.
+    expect((await call(bilalJar, '/me/punch', punch)).data).toMatchObject({ code: 'stepDone' });
+    const far = await call<{ code: string; vars: Record<string, string>; distance: number }>(bilalJar, '/me/punch', { ...punch, kind: 'LunchOut', latitude: 13.0 });
+    expect(far.status).toBe(422);
+    expect(far.data.code).toBe('outside');
+    expect(far.data.vars).toEqual({ distance: String(far.data.distance), radius: expect.stringMatching(/^\d+$/) });
+    // Owner answers stay plain English with no code.
+    expect((await call(owner, `/owner/shifts/${evening}`, { start: '13:00', minutes: 720 }, 'PATCH')).data).not.toHaveProperty('code');
     const a = await call<{ late: boolean }>(ashaJar, '/me/punch', punch);
     expect(a.status).toBe(201);
     expect(a.data.late).toBe(false);

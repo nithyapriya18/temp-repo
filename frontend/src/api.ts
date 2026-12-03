@@ -1,15 +1,29 @@
 // Small fetch wrapper and shared helpers.
+import { isLang, serverErrorIn, translate, type Lang } from './i18n';
+
 export class ApiError extends Error { constructor(message: string, public status: number, public data: Record<string, unknown>) { super(message); } }
 
+/** The staff screens' language (ui.tsx keeps it on <html lang>). Only the staff's own /me calls use it, so owner screens stay English. */
+const staffLang = (path: string): Lang => {
+  const l = typeof document === 'undefined' ? 'en' : document.documentElement.lang;
+  return path.startsWith('/me') && isLang(l) ? l : 'en';
+};
+
 export async function api<T = any>(path: string, body?: unknown, method?: string): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method: method ?? (body === undefined ? 'GET' : 'POST'),
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    credentials: 'same-origin',
-  });
+  const lang = staffLang(path);
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method: method ?? (body === undefined ? 'GET' : 'POST'),
+      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: 'same-origin',
+    });
+  } catch {
+    throw new ApiError(translate(lang, 'errOffline'), 0, {});
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(data.error ?? 'Couldn’t reach Roll Call. Check your internet and try again.', res.status, data);
+  if (!res.ok) throw new ApiError(serverErrorIn(lang, data), res.status, data);
   return data as T;
 }
 
@@ -35,12 +49,12 @@ export function savedTheme(): Theme {
 }
 
 /** One location reading, asked for only at the moment of a punch. */
-export function readLocation(): Promise<{ latitude: number; longitude: number; accuracy: number }> {
+export function readLocation(lang: Lang = 'en'): Promise<{ latitude: number; longitude: number; accuracy: number }> {
   return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) return reject(new Error('This phone’s browser can’t share a location. Try Chrome or Safari.'));
+    if (!navigator.geolocation) return reject(new Error(translate(lang, 'errNoGeo')));
     navigator.geolocation.getCurrentPosition(
       (p) => resolve({ latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy }),
-      (e) => reject(new Error(e.code === 1 ? 'Location is blocked for Roll Call. Open your browser’s site settings, allow Location, and tap again.' : 'Couldn’t get your location. Step near a window or outside and tap again.')),
+      (e) => reject(new Error(translate(lang, e.code === 1 ? 'errGeoBlocked' : 'errGeoFailed'))),
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
   });
 }

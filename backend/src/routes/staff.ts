@@ -12,9 +12,12 @@ import { addDays, addMinutes, allowanceList, asPayType, checkPlace, CLAIM_CATEGO
 import { sendPayslip } from '../lib/payslip.js';
 import { business, monthDays, payFor, shiftFor } from '../lib/service.js';
 import { isoDate } from '../lib/validate.js';
+import { msg, withMessageCodes } from '../lib/messages.js';
 
 export const staff = Router();
 staff.use(need('Staff'));
+// Error answers carry a code, so the staff app can show them in the person's language.
+staff.use(withMessageCodes);
 
 const ORDER = ['In', 'LunchOut', 'LunchIn', 'Out'] as const;
 
@@ -37,17 +40,17 @@ staff.get('/today', async (req, res) => {
 
 staff.post('/punch', async (req, res) => {
   const body = z.object({ kind: z.enum(ORDER), latitude: z.number(), longitude: z.number(), accuracy: z.number().nonnegative(), lateReason: z.string().trim().max(120).optional() }).safeParse(req.body);
-  if (!body.success) return res.status(400).json({ error: 'Your phone didn’t share a location. Allow location for this site and try again.' });
+  if (!body.success) return res.status(400).json({ error: msg('noLocation') });
   const b = await business(req.user!.businessId);
-  if (b.latitude == null || b.longitude == null) return res.status(409).json({ error: 'The owner hasn’t set the shop location yet. Ask them to open Settings and set it.' });
+  if (b.latitude == null || b.longitude == null) return res.status(409).json({ error: msg('noShopLocation') });
   const date = todayIst();
   const time = timeNowIst();
   const have = await prisma.punch.findMany({ where: { userId: req.user!.id, date } });
   const expected = ORDER.find((k) => !have.some((p) => p.kind === k));
-  if (body.data.kind !== expected) return res.status(409).json({ error: 'That step is already done. Pull down to refresh.' });
+  if (body.data.kind !== expected) return res.status(409).json({ error: msg('stepDone') });
   const place = checkPlace(body.data, { latitude: b.latitude, longitude: b.longitude }, b.radiusMeters);
-  if (place.result === 'too-rough') return res.status(422).json({ error: 'Your phone’s location is too rough right now. Step near a window or outside, wait a few seconds and tap again.', distance: place.distance });
-  if (place.result === 'outside') return res.status(422).json({ error: `You’re ${place.distance} m from the shop. You can punch within ${b.radiusMeters} m.`, distance: place.distance });
+  if (place.result === 'too-rough') return res.status(422).json({ error: msg('tooRough'), distance: place.distance });
+  if (place.result === 'outside') return res.status(422).json({ error: msg('outside', { distance: place.distance, radius: b.radiusMeters }), distance: place.distance });
   // On a half-day leave day, coming in after the shift start is the plan, not lateness.
   const halfLeave = body.data.kind === 'In' && Boolean((await prisma.dayMark.findUnique({ where: { userId_date: { userId: req.user!.id, date } } }))?.half);
   // On the weekly off or a holiday there's no shift to be late for: the work is overtime.
@@ -55,7 +58,7 @@ staff.post('/punch', async (req, res) => {
   // Late is against the person's own shift (an Evening shift starting 14:00 isn't late at 13:55).
   const late = body.data.kind === 'In' && !halfLeave && !dayOff
     && isLate(time, (await shiftFor(b, await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id }, select: { shiftId: true } }))).start, b.graceMinutes);
-  if (late && reasonLetters(body.data.lateReason ?? '') < LATE_REASON_MIN) return res.status(422).json({ error: 'You’re late today. Pick or type a reason so the owner knows.', needReason: true });
+  if (late && reasonLetters(body.data.lateReason ?? '') < LATE_REASON_MIN) return res.status(422).json({ error: msg('lateNeedReason'), needReason: true });
   await prisma.punch.create({ data: { businessId: b.id, userId: req.user!.id, date, kind: body.data.kind, time, distanceMeters: place.distance,
     accuracyMeters: Math.round(body.data.accuracy), lateReason: late ? body.data.lateReason : null } });
   res.status(201).json({ ok: true, time, distance: place.distance, late });
@@ -87,9 +90,9 @@ staff.get('/advances', async (req, res) => {
 
 staff.post('/advances', async (req, res) => {
   const body = z.object({ amountRupees: z.number().int().min(100).max(10_000_000), monthlyRupees: z.number().int().min(100).max(10_000_000), reason: z.string().trim().min(3).max(120) }).safeParse(req.body);
-  if (!body.success) return res.status(400).json({ error: 'Enter how much you need (at least ₹100), how much to repay each month, and why.' });
-  if (body.data.monthlyRupees > body.data.amountRupees) return res.status(400).json({ error: 'The monthly repayment can’t be more than the advance.' });
-  if (await prisma.advance.findFirst({ where: { userId: req.user!.id, status: 'Requested' } })) return res.status(409).json({ error: 'You already have a request waiting. The owner will answer it first.' });
+  if (!body.success) return res.status(400).json({ error: msg('advanceForm') });
+  if (body.data.monthlyRupees > body.data.amountRupees) return res.status(400).json({ error: msg('advanceMonthlyTooBig') });
+  if (await prisma.advance.findFirst({ where: { userId: req.user!.id, status: 'Requested' } })) return res.status(409).json({ error: msg('advanceWaiting') });
   const a = await prisma.advance.create({ data: { businessId: req.user!.businessId, userId: req.user!.id, amountMinor: body.data.amountRupees * 100, monthlyRepayMinor: body.data.monthlyRupees * 100,
     startMonth: nextMonth(todayIst().slice(0, 7)), reason: body.data.reason, status: 'Requested', requestedBy: 'Staff' } });
   await audit(req.user!.businessId, req.user!.id, 'advance.request', `${rupees(a.amountMinor)}: ${a.reason}`);
@@ -111,11 +114,11 @@ staff.get('/leaves', async (req, res) => {
 
 staff.post('/leaves', async (req, res) => {
   const body = z.object({ leaveTypeId: z.string(), fromDate: isoDate, toDate: isoDate, halfDay: z.boolean().optional(), reason: z.string().trim().min(3).max(120) }).safeParse(req.body);
-  if (!body.success) return res.status(400).json({ error: 'Pick the leave type, the days, and say why.' });
+  if (!body.success) return res.status(400).json({ error: msg('leaveForm') });
   const { fromDate, toDate } = body.data;
   const halfDay = body.data.halfDay ?? false;
   // Leave can be asked for up to 7 days back (a sick day you couldn't ask for in time), not earlier.
-  if (fromDate < addDays(todayIst(), -7)) return res.status(400).json({ error: 'For leave more than a week back, ask the owner to mark it.' });
+  if (fromDate < addDays(todayIst(), -7)) return res.status(400).json({ error: msg('leaveTooFarBack') });
   const b = await business(req.user!.businessId);
   const me = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
   try {
@@ -136,8 +139,8 @@ staff.post('/leaves', async (req, res) => {
 /** Staff can take back a request still waiting, or approved leave that hasn't started yet. */
 staff.post('/leaves/:id/cancel', async (req, res) => {
   const r = await prisma.leaveRequest.findFirst({ where: { id: req.params.id, userId: req.user!.id }, include: { user: true, leaveType: true } });
-  if (!r) return res.status(404).json({ error: 'That leave isn’t there any more.' });
-  if (r.status === 'Approved' && r.fromDate <= todayIst()) return res.status(409).json({ error: 'This leave has already started. Ask the owner to change it.' });
+  if (!r) return res.status(404).json({ error: msg('leaveGone') });
+  if (r.status === 'Approved' && r.fromDate <= todayIst()) return res.status(409).json({ error: msg('leaveStarted') });
   try { await cancelLeave(r, req.user!.id); } catch (e) {
     if (e instanceof LeaveError) return res.status(e.status).json({ error: e.message });
     throw e;
@@ -158,7 +161,7 @@ staff.get('/claims', async (req, res) => {
 staff.post('/claims', async (req, res) => {
   const body = z.object({ spentOn: isoDate, category: z.enum(CLAIM_CATEGORIES), amountRupees: z.number().int(),
     note: z.string().trim().min(3).max(120), photo: z.string().max(2_100_000).optional() }).safeParse(req.body);
-  if (!body.success) return res.status(400).json({ error: 'Enter the amount, the date on the bill, what it was for, and a short note.' });
+  if (!body.success) return res.status(400).json({ error: msg('claimForm') });
   const problem = claimProblem(body.data, todayIst());
   if (problem) return res.status(400).json({ error: problem });
   const photo = body.data.photo ? parsePhoto(body.data.photo) : null;
@@ -172,19 +175,19 @@ staff.post('/claims', async (req, res) => {
 /** Staff can take back a claim the owner hasn't answered yet. */
 staff.post('/claims/:id/withdraw', async (req, res) => {
   const n = await prisma.expenseClaim.updateMany({ where: { id: req.params.id, userId: req.user!.id, status: 'Requested' }, data: { status: 'Withdrawn' } });
-  if (!n.count) return res.status(409).json({ error: 'The owner has already answered this claim.' });
+  if (!n.count) return res.status(409).json({ error: msg('claimAnswered') });
   await audit(req.user!.businessId, req.user!.id, 'claim.withdraw', req.params.id);
   res.json({ ok: true });
 });
 
 staff.get('/claims/:id/photo', async (req, res) => {
   const c = await prisma.expenseClaim.findFirst({ where: { id: req.params.id, userId: req.user!.id }, select: { photo: true, photoType: true } });
-  if (!c?.photo || !c.photoType) return res.status(404).json({ error: 'No bill photo for this claim.' });
+  if (!c?.photo || !c.photoType) return res.status(404).json({ error: msg('noBillPhoto') });
   sendPhoto(res, c.photo, c.photoType);
 });
 
 staff.get('/payslips/:id.pdf', async (req, res) => {
   const slip = await prisma.payslip.findFirst({ where: { id: req.params.id, userId: req.user!.id, status: 'Released' }, include: { user: true, business: true } });
-  if (!slip) return res.status(404).json({ error: 'Payslip not found.' });
+  if (!slip) return res.status(404).json({ error: msg('payslipNotFound') });
   sendPayslip(res, slip, slip.user, slip.business);
 });
