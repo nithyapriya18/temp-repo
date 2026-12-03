@@ -2,8 +2,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { need } from '../lib/auth.js';
-import { prisma } from '../lib/db.js';
-import { checkPlace, isLate, timeNowIst, todayIst } from '../lib/rules.js';
+import { advanceView } from '../lib/advances.js';
+import { audit, prisma } from '../lib/db.js';
+import { checkPlace, isLate, nextMonth, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendPayslip } from '../lib/payslip.js';
 import { business, monthDays, payFor } from '../lib/service.js';
 
@@ -53,6 +54,24 @@ staff.get('/pay', async (req, res) => {
   res.json({ month, monthlyMinor: me.monthlySalaryMinor, earnedSoFarMinor: pay?.earnedSoFarMinor ?? 0, days,
     counts: { present: days.filter((d) => d.status === 'Present').length, late: days.filter((d) => d.status === 'Late').length, leave: days.filter((d) => d.status === 'Leave').length, absent: days.filter((d) => d.status === 'Absent').length },
     payslips: slips.map((s) => ({ id: s.id, month: s.month, netMinor: s.netMinor, unpaidDays: s.unpaidDays })) });
+});
+
+staff.get('/advances', async (req, res) => {
+  const list = await prisma.advance.findMany({ where: { userId: req.user!.id }, include: { repayments: true }, orderBy: { createdAt: 'desc' } });
+  const views = list.map(advanceView);
+  res.json({ month: todayIst().slice(0, 7), advances: views, owedMinor: views.filter((a) => a.status === 'Active').reduce((s, a) => s + a.balanceMinor, 0),
+    pending: views.some((a) => a.status === 'Requested') });
+});
+
+staff.post('/advances', async (req, res) => {
+  const body = z.object({ amountRupees: z.number().int().min(100).max(10_000_000), monthlyRupees: z.number().int().min(100).max(10_000_000), reason: z.string().trim().min(3).max(120) }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Enter how much you need (at least ₹100), how much to repay each month, and why.' });
+  if (body.data.monthlyRupees > body.data.amountRupees) return res.status(400).json({ error: 'The monthly repayment can’t be more than the advance.' });
+  if (await prisma.advance.findFirst({ where: { userId: req.user!.id, status: 'Requested' } })) return res.status(409).json({ error: 'You already have a request waiting. The owner will answer it first.' });
+  const a = await prisma.advance.create({ data: { businessId: req.user!.businessId, userId: req.user!.id, amountMinor: body.data.amountRupees * 100, monthlyRepayMinor: body.data.monthlyRupees * 100,
+    startMonth: nextMonth(todayIst().slice(0, 7)), reason: body.data.reason, status: 'Requested', requestedBy: 'Staff' } });
+  await audit(req.user!.businessId, req.user!.id, 'advance.request', `${rupees(a.amountMinor)}: ${a.reason}`);
+  res.status(201).json({ id: a.id });
 });
 
 staff.get('/payslips/:id.pdf', async (req, res) => {

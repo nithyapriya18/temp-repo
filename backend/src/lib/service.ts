@@ -1,7 +1,8 @@
 // Database-backed views: the day board, a month grid, salaries. All rules live in rules.ts.
 import type { Business, User } from '@prisma/client';
 import { prisma } from './db.js';
-import { computePay, datesOfMonth, dayStatus, todayIst, type DayStatus } from './rules.js';
+import { activeAdvancesByUser } from './advances.js';
+import { advanceDeductions, computePay, datesOfMonth, dayStatus, todayIst, type DayStatus } from './rules.js';
 
 export async function business(id: string) {
   return prisma.business.findUniqueOrThrow({ where: { id } });
@@ -65,14 +66,22 @@ export async function salaries(b: Business, month: string) {
   const last = datesOfMonth(month).at(-1)!;
   // Only people employed in that month (joined on or before its last day).
   const users = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff', active: true, monthlySalaryMinor: { not: null }, OR: [{ joiningDate: null }, { joiningDate: { lte: last } }] }, orderBy: { name: 'asc' } });
-  const [days, slips] = await Promise.all([monthDays(b, users, month), prisma.payslip.findMany({ where: { businessId: b.id, month } })]);
+  const [days, slips, advances] = await Promise.all([monthDays(b, users, month), prisma.payslip.findMany({ where: { businessId: b.id, month } }), activeAdvancesByUser(b.id)]);
   const rows = [];
   for (const u of users) {
     const slip = slips.find((s) => s.userId === u.id && s.status === 'Released');
-    const pay = slip ?? (await payFor(b, u, month, days.get(u.id)!));
-    rows.push({ userId: u.id, name: u.name, mobile: u.mobile, monthlyMinor: u.monthlySalaryMinor!, released: Boolean(slip), payslipId: slip?.id ?? null,
-      grossMinor: pay.grossMinor, workingDays: pay.workingDays, paidDays: pay.paidDays, unpaidDays: pay.unpaidDays,
-      unpaidDeductionMinor: pay.unpaidDeductionMinor, professionalTaxMinor: pay.professionalTaxMinor, netMinor: pay.netMinor });
+    const common = { userId: u.id, name: u.name, mobile: u.mobile, monthlyMinor: u.monthlySalaryMinor!, released: Boolean(slip), payslipId: slip?.id ?? null };
+    if (slip) {
+      rows.push({ ...common, grossMinor: slip.grossMinor, workingDays: slip.workingDays, paidDays: slip.paidDays, unpaidDays: slip.unpaidDays,
+        unpaidDeductionMinor: slip.unpaidDeductionMinor, professionalTaxMinor: slip.professionalTaxMinor, advanceDeductionMinor: slip.advanceDeductionMinor,
+        advanceLines: [] as { advanceId: string; amountMinor: number }[], netMinor: slip.netMinor });
+      continue;
+    }
+    const pay = await payFor(b, u, month, days.get(u.id)!);
+    const adv = advanceDeductions(advances.get(u.id) ?? [], month, pay.netMinor);
+    rows.push({ ...common, grossMinor: pay.grossMinor, workingDays: pay.workingDays, paidDays: pay.paidDays, unpaidDays: pay.unpaidDays,
+      unpaidDeductionMinor: pay.unpaidDeductionMinor, professionalTaxMinor: pay.professionalTaxMinor, advanceDeductionMinor: adv.totalMinor,
+      advanceLines: adv.lines, netMinor: pay.netMinor - adv.totalMinor });
   }
   return rows;
 }

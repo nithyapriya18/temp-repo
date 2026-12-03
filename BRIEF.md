@@ -36,6 +36,14 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   passwords, punch with distance check (location read only on tap), late reasons, lunch/out with a confirm,
   owner marks (audited, locked once a payslip is saved), month grid, salaries (unpaid days, paid leave allowance,
   Karnataka PT), payslip PDF, WhatsApp message, Excel export of everything. 17 unit tests on the rules.
+- 3 Dec (night build, round 2): advances and loans. Owner gives an advance (amount, monthly repayment, first
+  month) or approves/turns down a staff request; the repayment comes off that month's salary (oldest first, never
+  below zero take-home), is fixed when the payslip is saved, and closes the advance when fully repaid. Balance and
+  schedule shown to both sides; payslip PDF and Excel export include it. Owner: Salaries tab, bottom. Staff: My pay.
+  Demo: Ravi Kumar has an active advance; Meena Pillai has a request waiting. `npm test` now also runs an API test
+  against its own throwaway Postgres (39 tests).
+- One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
+  Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`
   (owner 9000000001 / demo-pass-123), API `npx tsx --env-file=.env src/server.ts`, app `npx vite --port 5174`.
 - Open: product name (English only), price (pricing-agent), domain, GitHub repo + hosting (needs Vercel Pro:

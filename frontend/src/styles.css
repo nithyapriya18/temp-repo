@@ -99,3 +99,6 @@ h2 { margin: 0; font: 700 18px/1.2 var(--display); }
 .choice { border: 1px solid var(--line); background: var(--card); border-radius: 999px; min-height: 44px; padding: 0 16px; }
 .choice[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 .credit { text-align: center; font-size: 11px; color: var(--muted); padding: 8px 0 4px; }
+/* Advance repaid so far */
+.bar { height: 8px; border-radius: 999px; background: var(--chip); overflow: hidden; }
+.bar > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }

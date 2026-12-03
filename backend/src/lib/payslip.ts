@@ -44,6 +44,7 @@ export function sendPayslip(res: Response, slip: Payslip, user: User, b: Busines
   for (const [k, v] of rows) { const yy = doc.y; doc.fillColor(muted).text(k, left, yy); doc.fillColor(ink).text(v, left + 160, yy); doc.moveDown(0.4); }
   doc.moveDown(1);
   const table: [string, number, boolean][] = [['Monthly salary (earned share)', slip.grossMinor, false], ['Unpaid days', -slip.unpaidDeductionMinor, true], ['Professional tax', -slip.professionalTaxMinor, true]];
+  if (slip.advanceDeductionMinor) table.push(['Advance repayment', -slip.advanceDeductionMinor, true]);
   for (const [k, v, minus] of table) { const yy = doc.y; doc.fillColor(ink).text(k, left, yy); doc.text(`${minus && v ? '- ' : ''}${inr(Math.abs(v))}`, left, yy, { width, align: 'right' }); doc.moveDown(0.5); }
   doc.moveTo(left, doc.y + 4).lineTo(left + width, doc.y + 4).strokeColor(line).stroke();
   doc.moveDown(0.8);

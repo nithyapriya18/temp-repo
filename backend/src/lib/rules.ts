@@ -100,6 +100,60 @@ export function computePay(input: PayInput, upTo?: string) {
   };
 }
 
+// ---- Advances and loans -------------------------------------------------------------------------------------
+// An advance is money the business gives a staff member before payday. It is paid back by a fixed amount taken
+// from each month's salary, starting in a chosen month, until nothing is left.
+
+export const nextMonth = (month: string, n = 1) => {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return d.toISOString().slice(0, 7);
+};
+
+export interface AdvanceInput {
+  id: string;
+  amountMinor: number;
+  monthlyRepayMinor: number;
+  /** First month a repayment is taken from salary (YYYY-MM). */
+  startMonth: string;
+  /** Already taken back on saved payslips of earlier months. */
+  repaidMinor: number;
+}
+
+export const advanceBalance = (a: Pick<AdvanceInput, 'amountMinor' | 'repaidMinor'>) => Math.max(0, a.amountMinor - a.repaidMinor);
+
+/** The months and amounts still to be taken back, from `fromMonth` (or the start month, if later). */
+export function repaymentSchedule(a: AdvanceInput, fromMonth: string) {
+  const out: { month: string; amountMinor: number }[] = [];
+  let left = advanceBalance(a);
+  if (a.monthlyRepayMinor <= 0) return out;
+  let month = a.startMonth > fromMonth ? a.startMonth : fromMonth;
+  while (left > 0 && out.length < 120) {
+    const amt = Math.min(a.monthlyRepayMinor, left);
+    out.push({ month, amountMinor: amt });
+    left -= amt;
+    month = nextMonth(month);
+  }
+  return out;
+}
+
+/**
+ * What to take back from one month's salary. Oldest advance first; each gives at most its monthly amount and
+ * never more than its balance; the total never goes past the pay available, so take-home pay is never negative.
+ */
+export function advanceDeductions(advances: AdvanceInput[], month: string, availableMinor: number) {
+  let room = Math.max(0, availableMinor);
+  const lines: { advanceId: string; amountMinor: number }[] = [];
+  for (const a of advances) {
+    if (a.startMonth > month || room <= 0) continue;
+    const amt = Math.min(a.monthlyRepayMinor, advanceBalance(a), room);
+    if (amt <= 0) continue;
+    lines.push({ advanceId: a.id, amountMinor: amt });
+    room -= amt;
+  }
+  return { lines, totalMinor: lines.reduce((s, l) => s + l.amountMinor, 0) };
+}
+
 const EARTH_RADIUS_METERS = 6_371_000;
 const radians = (deg: number) => (deg * Math.PI) / 180;
 export interface Point { latitude: number; longitude: number }

@@ -26,6 +26,7 @@ model Business {
   marks    DayMark[]
   payslips Payslip[]
   events   AuditEvent[]
+  advances Advance[]
 }
 
 model User {
@@ -47,6 +48,7 @@ model User {
   punches  Punch[]
   marks    DayMark[]
   payslips Payslip[]
+  advances Advance[]
 
   @@index([businessId])
 }
@@ -99,15 +101,55 @@ model Payslip {
   unpaidDays           Float
   unpaidDeductionMinor Int
   professionalTaxMinor Int
+  advanceDeductionMinor Int      @default(0)
   netMinor             Int
   status               String    @default("Draft") // Draft | Released
   releasedAt           DateTime?
 
-  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
-  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business   Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repayments AdvanceRepayment[]
 
   @@unique([userId, month])
   @@index([businessId, month])
+}
+
+/// Money given before payday, taken back from salary a fixed amount each month.
+model Advance {
+  id                String   @id @default(cuid())
+  businessId        String
+  userId            String
+  amountMinor       Int
+  monthlyRepayMinor Int
+  startMonth        String // YYYY-MM: first month taken from salary
+  reason            String?
+  status            String // Requested | Active | Rejected | Repaid
+  requestedBy       String // Owner | Staff
+  givenOn           String? // YYYY-MM-DD, set when the owner gives or approves it
+  decidedByUserId   String?
+  decisionNote      String?
+  createdAt         DateTime @default(now())
+
+  business   Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repayments AdvanceRepayment[]
+
+  @@index([businessId, status])
+  @@index([userId])
+}
+
+/// One month's repayment, written when that month's payslip is saved.
+model AdvanceRepayment {
+  id          String @id @default(cuid())
+  advanceId   String
+  payslipId   String
+  month       String
+  amountMinor Int
+
+  advance Advance @relation(fields: [advanceId], references: [id], onDelete: Cascade)
+  payslip Payslip @relation(fields: [payslipId], references: [id], onDelete: Cascade)
+
+  @@unique([advanceId, month])
 }
 
 /// Who changed what: every owner mark, salary release and password reset.

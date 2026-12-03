@@ -5,7 +5,8 @@ import { hashPassword, need, tempPassword } from '../lib/auth.js';
 import { audit, prisma } from '../lib/db.js';
 import { exportWorkbook } from '../lib/export.js';
 import { sendPayslip } from '../lib/payslip.js';
-import { addMinutes, MARKS, normaliseMobile, rupees, timeNowIst, todayIst } from '../lib/rules.js';
+import { advanceView } from '../lib/advances.js';
+import { addMinutes, MARKS, nextMonth, normaliseMobile, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { business, dayBoard, monthDays, salaries } from '../lib/service.js';
 
 export const owner = Router();
@@ -101,13 +102,76 @@ owner.post('/salaries/release', async (req, res) => {
   if (body.data.month >= todayIst().slice(0, 7)) return res.status(409).json({ error: 'Payslips can be saved once the month is over.' });
   const b = await business(req.user!.businessId);
   const rows = (await salaries(b, body.data.month)).filter((r) => body.data.userIds.includes(r.userId) && !r.released);
+  const month = body.data.month;
   for (const r of rows) {
     const data = { grossMinor: r.grossMinor, workingDays: r.workingDays, paidDays: r.paidDays, unpaidDays: r.unpaidDays, unpaidDeductionMinor: r.unpaidDeductionMinor,
-      professionalTaxMinor: r.professionalTaxMinor, netMinor: r.netMinor, status: 'Released', releasedAt: new Date() };
-    await prisma.payslip.upsert({ where: { userId_month: { userId: r.userId, month: body.data.month } }, create: { ...data, businessId: b.id, userId: r.userId, month: body.data.month }, update: data });
-    await audit(b.id, req.user!.id, 'payslip.release', `${r.name} ${body.data.month} ${rupees(r.netMinor)}`);
+      professionalTaxMinor: r.professionalTaxMinor, advanceDeductionMinor: r.advanceDeductionMinor, netMinor: r.netMinor, status: 'Released', releasedAt: new Date() };
+    // The payslip and the advance repayments it takes are saved together, or not at all.
+    await prisma.$transaction(async (tx) => {
+      const slip = await tx.payslip.upsert({ where: { userId_month: { userId: r.userId, month } }, create: { ...data, businessId: b.id, userId: r.userId, month }, update: data });
+      for (const line of r.advanceLines) {
+        await tx.advanceRepayment.create({ data: { advanceId: line.advanceId, payslipId: slip.id, month, amountMinor: line.amountMinor } });
+        const a = await tx.advance.findUniqueOrThrow({ where: { id: line.advanceId }, include: { repayments: true } });
+        if (a.repayments.reduce((s, x) => s + x.amountMinor, 0) >= a.amountMinor) await tx.advance.update({ where: { id: a.id }, data: { status: 'Repaid' } });
+      }
+    });
+    await audit(b.id, req.user!.id, 'payslip.release', `${r.name} ${month} ${rupees(r.netMinor)}${r.advanceDeductionMinor ? ` (advance ${rupees(r.advanceDeductionMinor)})` : ''}`);
   }
   res.json({ ok: true, released: rows.length });
+});
+
+// ---- Advances and loans ----
+const rupeesAmount = z.number().int().min(1).max(10_000_000);
+
+owner.get('/advances', async (req, res) => {
+  const list = await prisma.advance.findMany({ where: { businessId: req.user!.businessId }, include: { repayments: true, user: { select: { name: true } } }, orderBy: { createdAt: 'desc' } });
+  const views = list.map(advanceView);
+  res.json({
+    month: todayIst().slice(0, 7),
+    requests: views.filter((a) => a.status === 'Requested'),
+    active: views.filter((a) => a.status === 'Active'),
+    closed: views.filter((a) => a.status === 'Repaid' || a.status === 'Rejected'),
+    outstandingMinor: views.filter((a) => a.status === 'Active').reduce((s, a) => s + a.balanceMinor, 0),
+  });
+});
+
+/** Repayment can't start in a month whose payslip is already saved, or the money would never come back. */
+async function firstOpenMonth(userId: string, startMonth: string) {
+  const saved = await prisma.payslip.findFirst({ where: { userId, status: 'Released', month: { gte: startMonth } }, orderBy: { month: 'desc' } });
+  return saved ? nextMonth(saved.month) : startMonth;
+}
+
+owner.post('/advances', async (req, res) => {
+  const body = z.object({ userId: z.string(), amountRupees: rupeesAmount, monthlyRupees: rupeesAmount, startMonth: isoMonth, reason: z.string().trim().max(120).optional() }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Enter the amount, how much to take back each month, and the month to start.' });
+  if (body.data.monthlyRupees > body.data.amountRupees) return res.status(400).json({ error: 'The monthly repayment can’t be more than the advance.' });
+  const u = await prisma.user.findFirst({ where: { id: body.data.userId, businessId: req.user!.businessId, role: 'Staff' } });
+  if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
+  const open = await firstOpenMonth(u.id, body.data.startMonth);
+  if (open !== body.data.startMonth) return res.status(409).json({ error: `${u.name}’s payslip for ${body.data.startMonth} is already saved. Start repayment in ${open} or later.` });
+  const a = await prisma.advance.create({ data: { businessId: u.businessId, userId: u.id, amountMinor: body.data.amountRupees * 100, monthlyRepayMinor: body.data.monthlyRupees * 100,
+    startMonth: body.data.startMonth, reason: body.data.reason || null, status: 'Active', requestedBy: 'Owner', givenOn: todayIst(), decidedByUserId: req.user!.id } });
+  await audit(u.businessId, req.user!.id, 'advance.give', `${u.name} ${rupees(a.amountMinor)}, ${rupees(a.monthlyRepayMinor)} a month from ${a.startMonth}`);
+  res.status(201).json({ id: a.id });
+});
+
+owner.post('/advances/:id/decide', async (req, res) => {
+  const body = z.object({ approve: z.boolean(), monthlyRupees: rupeesAmount.optional(), startMonth: isoMonth.optional(), note: z.string().trim().max(120).optional() }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Choose to give or turn down the advance.' });
+  const a = await prisma.advance.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId }, include: { user: true } });
+  if (!a) return res.status(404).json({ error: 'That request isn’t there any more.' });
+  if (a.status !== 'Requested') return res.status(409).json({ error: 'This request has already been answered.' });
+  if (!body.data.approve) {
+    await prisma.advance.update({ where: { id: a.id }, data: { status: 'Rejected', decidedByUserId: req.user!.id, decisionNote: body.data.note || null } });
+    await audit(a.businessId, req.user!.id, 'advance.reject', `${a.user.name} ${rupees(a.amountMinor)}`);
+    return res.json({ ok: true });
+  }
+  const monthlyMinor = body.data.monthlyRupees != null ? body.data.monthlyRupees * 100 : a.monthlyRepayMinor;
+  if (monthlyMinor > a.amountMinor) return res.status(400).json({ error: 'The monthly repayment can’t be more than the advance.' });
+  const startMonth = await firstOpenMonth(a.userId, body.data.startMonth ?? a.startMonth);
+  await prisma.advance.update({ where: { id: a.id }, data: { status: 'Active', monthlyRepayMinor: monthlyMinor, startMonth, givenOn: todayIst(), decidedByUserId: req.user!.id, decisionNote: body.data.note || null } });
+  await audit(a.businessId, req.user!.id, 'advance.approve', `${a.user.name} ${rupees(a.amountMinor)}, ${rupees(monthlyMinor)} a month from ${startMonth}`);
+  res.json({ ok: true });
 });
 
 owner.get('/payslips/:id.pdf', async (req, res) => {

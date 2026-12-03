@@ -5,11 +5,12 @@ import type { Response } from 'express';
 import { prisma } from './db.js';
 
 export async function exportWorkbook(res: Response, b: Business) {
-  const [users, punches, marks, slips] = await Promise.all([
+  const [users, punches, marks, slips, advances] = await Promise.all([
     prisma.user.findMany({ where: { businessId: b.id }, orderBy: { name: 'asc' } }),
     prisma.punch.findMany({ where: { businessId: b.id }, orderBy: [{ date: 'asc' }, { time: 'asc' }] }),
     prisma.dayMark.findMany({ where: { businessId: b.id }, orderBy: { date: 'asc' } }),
     prisma.payslip.findMany({ where: { businessId: b.id }, orderBy: { month: 'asc' } }),
+    prisma.advance.findMany({ where: { businessId: b.id }, include: { repayments: true }, orderBy: { createdAt: 'asc' } }),
   ]);
   const name = new Map(users.map((u) => [u.id, u.name]));
   const wb = new ExcelJS.Workbook();
@@ -24,8 +25,13 @@ export async function exportWorkbook(res: Response, b: Business) {
   sheet('Punches', ['Date', 'Name', 'Step', 'Time', 'Metres from shop', 'Late reason'],
     punches.map((p) => [p.date, name.get(p.userId), p.kind, p.time, p.distanceMeters ?? '', p.lateReason ?? '']));
   sheet('Owner marks', ['Date', 'Name', 'Mark', 'Note', 'Marked by'], marks.map((m) => [m.date, name.get(m.userId), m.status, m.note ?? '', name.get(m.byUserId) ?? '']));
-  sheet('Payslips', ['Month', 'Name', 'Gross (Rs)', 'Paid days', 'Unpaid days', 'Unpaid cut (Rs)', 'Prof. tax (Rs)', 'Net (Rs)', 'Status'],
-    slips.map((s) => [s.month, name.get(s.userId), s.grossMinor / 100, s.paidDays, s.unpaidDays, s.unpaidDeductionMinor / 100, s.professionalTaxMinor / 100, s.netMinor / 100, s.status]));
+  sheet('Payslips', ['Month', 'Name', 'Gross (Rs)', 'Paid days', 'Unpaid days', 'Unpaid cut (Rs)', 'Prof. tax (Rs)', 'Advance repaid (Rs)', 'Net (Rs)', 'Status'],
+    slips.map((s) => [s.month, name.get(s.userId), s.grossMinor / 100, s.paidDays, s.unpaidDays, s.unpaidDeductionMinor / 100, s.professionalTaxMinor / 100, s.advanceDeductionMinor / 100, s.netMinor / 100, s.status]));
+  sheet('Advances', ['Name', 'Amount (Rs)', 'Monthly repayment (Rs)', 'From month', 'Reason', 'Status', 'Asked by', 'Given on', 'Repaid (Rs)', 'Balance (Rs)'],
+    advances.map((a) => { const repaid = a.repayments.reduce((s, r) => s + r.amountMinor, 0);
+      return [name.get(a.userId), a.amountMinor / 100, a.monthlyRepayMinor / 100, a.startMonth, a.reason ?? '', a.status, a.requestedBy, a.givenOn ?? '', repaid / 100, a.status === 'Active' ? (a.amountMinor - repaid) / 100 : 0]; }));
+  sheet('Advance repayments', ['Month', 'Name', 'Amount (Rs)'],
+    advances.flatMap((a) => a.repayments.map((r) => [r.month, name.get(a.userId), r.amountMinor / 100])));
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="Roll-Call-${b.name.replace(/[^\w]+/g, '-')}.xlsx"`);
   await wb.xlsx.write(res);

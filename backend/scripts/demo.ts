@@ -1,7 +1,7 @@
 // A clearly labelled DEMO shop for local testing only: "Demo Textiles". Never run against live.
 import { hashPassword } from '../src/lib/auth.js';
 import { prisma } from '../src/lib/db.js';
-import { datesOfMonth, todayIst, weekday } from '../src/lib/rules.js';
+import { datesOfMonth, nextMonth, todayIst, weekday } from '../src/lib/rules.js';
 
 if (!/127\.0\.0\.1|localhost/.test(process.env.DATABASE_URL ?? '')) throw new Error('Demo data is for the local database only.');
 await prisma.business.deleteMany({ where: { name: 'Demo Textiles (demo)' } });
@@ -23,5 +23,14 @@ for (const [name, designation, salary] of people) {
     await prisma.punch.create({ data: { businessId: b.id, userId: u.id, date, kind: 'In', time, distanceMeters: 20 + r, accuracyMeters: 15, lateReason: r === 2 ? 'Bus late' : null } });
   }
 }
+// Advances: one given last month and being repaid, one a staff member has asked for and is waiting on the owner.
+const owner = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, role: 'Owner' } });
+const ravi = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: 'Ravi Kumar' } });
+const meena = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: 'Meena Pillai' } });
+const prevMonth = prev.toISOString().slice(0, 7);
+await prisma.advance.create({ data: { businessId: b.id, userId: ravi.id, amountMinor: 600_000, monthlyRepayMinor: 200_000, startMonth: prevMonth, reason: 'Sister’s wedding',
+  status: 'Active', requestedBy: 'Owner', givenOn: `${prevMonth}-05`, decidedByUserId: owner.id } });
+await prisma.advance.create({ data: { businessId: b.id, userId: meena.id, amountMinor: 300_000, monthlyRepayMinor: 100_000, startMonth: nextMonth(today.slice(0, 7)),
+  reason: 'School fees for my son', status: 'Requested', requestedBy: 'Staff' } });
 console.log('Demo shop ready. Owner: 9000000001 / demo-pass-123. Staff: 9000000002 to 9000000009, same password.');
 await prisma.$disconnect();
