@@ -3,7 +3,7 @@
 import type { Business, Payslip, User } from '@prisma/client';
 import type { Response } from 'express';
 import PDFDocument from 'pdfkit';
-import { hoursText } from './rules.js';
+import { allowanceList, hoursText } from './rules.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
@@ -47,6 +47,10 @@ export function sendPayslip(res: Response, slip: Payslip, user: User, b: Busines
   doc.moveDown(1);
   const table: [string, number, boolean][] = [['Monthly salary (earned share)', slip.grossMinor, false]];
   if (slip.overtimeMinor) table.push([`Overtime pay (${hoursText(slip.overtimeMinutes)})`, slip.overtimeMinor, false]);
+  // Each allowance by name, as it was when the payslip was saved (an older payslip has only the total).
+  const allowances = allowanceList(slip.allowanceLines);
+  if (allowances.length) for (const a of allowances) table.push([`${a.name} allowance`, a.amountMinor, false]);
+  else if (slip.allowanceMinor) table.push(['Allowances', slip.allowanceMinor, false]);
   table.push(['Unpaid days', -slip.unpaidDeductionMinor, true], ['Professional tax', -slip.professionalTaxMinor, true]);
   if (slip.pfMinor) table.push(['Provident fund (PF, 12%)', -slip.pfMinor, true]);
   if (slip.esiMinor) table.push(['ESI (0.75%)', -slip.esiMinor, true]);

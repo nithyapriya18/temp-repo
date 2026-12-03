@@ -184,7 +184,7 @@ export function OwnerMonth() {
 }
 
 interface SalaryRow { userId: string; name: string; mobile: string; monthlyMinor: number; released: boolean; payslipId: string | null; netMinor: number; paidDays: number; unpaidDays: number; unpaidDeductionMinor: number; professionalTaxMinor: number; advanceDeductionMinor: number; reimbursementMinor: number; overtimeMinutes: number; overtimeMinor: number;
-  pfMinor?: number; esiMinor?: number; pfEmployerMinor?: number; esiEmployerMinor?: number }
+  pfMinor?: number; esiMinor?: number; pfEmployerMinor?: number; esiEmployerMinor?: number; allowanceMinor?: number }
 
 export function OwnerSalaries() {
   const [month, setMonth] = useState<string | null>(null);
@@ -221,7 +221,7 @@ export function OwnerSalaries() {
       <div key={r.userId} className="card row" style={{ padding: 12 }}>
         <div className="grow">
           <div style={{ fontWeight: 600 }}>{r.name}</div>
-          <div className="meta">{r.paidDays} days paid{r.unpaidDays ? <> · <span style={{ whiteSpace: 'nowrap' }}>{r.unpaidDays} unpaid (−{rupees(r.unpaidDeductionMinor)})</span></> : null}{r.overtimeMinutes ? <> · <span style={{ whiteSpace: 'nowrap' }}>OT {hours(r.overtimeMinutes)}{r.overtimeMinor ? ` +${rupees(r.overtimeMinor)}` : ' (not paid)'}</span></> : null}{r.professionalTaxMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PT −{rupees(r.professionalTaxMinor)}</span></> : null}{r.pfMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PF −{rupees(r.pfMinor)}</span></> : null}{r.esiMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>ESI −{rupees(r.esiMinor)}</span></> : null}{r.advanceDeductionMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Advance −{rupees(r.advanceDeductionMinor)}</span></> : null}{r.reimbursementMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Bills +{rupees(r.reimbursementMinor)}</span></> : null}</div>
+          <div className="meta">{r.paidDays} days paid{r.unpaidDays ? <> · <span style={{ whiteSpace: 'nowrap' }}>{r.unpaidDays} unpaid (−{rupees(r.unpaidDeductionMinor)})</span></> : null}{r.overtimeMinutes ? <> · <span style={{ whiteSpace: 'nowrap' }}>OT {hours(r.overtimeMinutes)}{r.overtimeMinor ? ` +${rupees(r.overtimeMinor)}` : ' (not paid)'}</span></> : null}{r.allowanceMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Allowances +{rupees(r.allowanceMinor)}</span></> : null}{r.professionalTaxMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PT −{rupees(r.professionalTaxMinor)}</span></> : null}{r.pfMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PF −{rupees(r.pfMinor)}</span></> : null}{r.esiMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>ESI −{rupees(r.esiMinor)}</span></> : null}{r.advanceDeductionMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Advance −{rupees(r.advanceDeductionMinor)}</span></> : null}{r.reimbursementMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Bills +{rupees(r.reimbursementMinor)}</span></> : null}</div>
         </div>
         <div style={{ textAlign: 'right' }}>
           <div className="num" style={{ fontWeight: 700 }}>{rupees(r.netMinor)}</div>
@@ -240,7 +240,7 @@ export function OwnerSalaries() {
 }
 
 interface StaffRow { id: string; name: string; mobile: string; designation: string | null; monthlySalaryMinor: number | null; joiningDate: string | null; active: boolean; mustChangePassword: boolean; shiftId: string | null; shiftName: string | null;
-  noPf?: boolean; noEsi?: boolean }
+  noPf?: boolean; noEsi?: boolean; allowances?: { name: string; amountMinor: number }[] }
 interface ShiftOption { id: string; name: string; hours: string }
 /** Which of PF / ESI the business takes (the staff form shows a "leave out" choice only for those). */
 type Statutory = { pf: boolean; esi: boolean };
@@ -257,7 +257,8 @@ export function OwnerStaff() {
     {data.people.map((p) => (
       <button key={p.id} className="card row" style={{ textAlign: 'left', opacity: p.active ? 1 : .55 }} onClick={() => setEditing(p)}>
         <div className="grow"><div style={{ fontWeight: 600 }}>{p.name}</div><div className="meta">{p.designation ?? 'No role'}{p.shiftName ? ` · ${p.shiftName}` : ''} · {p.mobile}{p.mustChangePassword ? ' · hasn’t signed in yet' : ''}{p.active ? '' : ' · left'}</div></div>
-        <span className="num">{p.monthlySalaryMinor != null ? rupees(p.monthlySalaryMinor) : 'No salary'}</span>
+        <span className="num" style={{ textAlign: 'right' }}>{p.monthlySalaryMinor != null ? rupees(p.monthlySalaryMinor) : 'No salary'}
+          {p.allowances?.length ? <div className="meta">+{rupees(p.allowances.reduce((s, a) => s + a.amountMinor, 0))} allowances</div> : null}</span>
       </button>
     ))}
     {editing && <StaffForm person={editing === 'new' ? null : editing} shifts={data.shifts ?? []} statutory={{ pf: Boolean(data.pfEnabled), esi: Boolean(data.esiEnabled) }} onClose={() => setEditing(null)} onSaved={(i) => { setEditing(null); if (i) setIssued(i); load(); }} />}
@@ -279,12 +280,17 @@ function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: St
     shiftId: person?.shiftId ?? '' });
   const [takePf, setTakePf] = useState(!person?.noPf);
   const [takeEsi, setTakeEsi] = useState(!person?.noEsi);
+  // Allowances as typed (rupees as text); empty rows are dropped when saving.
+  const [allowances, setAllowances] = useState<{ name: string; rupees: string }[]>((person?.allowances ?? []).map((a) => ({ name: a.name, rupees: String(a.amountMinor / 100) })));
   const [error, setError] = useState('');
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
+  const setAllowance = (i: number, k: 'name' | 'rupees') => (e: React.ChangeEvent<HTMLInputElement>) => setAllowances(allowances.map((a, j) => (j === i ? { ...a, [k]: e.target.value } : a)));
+  const filled = allowances.filter((a) => a.name.trim() || a.rupees.trim());
   const body = () => ({ name: f.name, mobile: f.mobile, designation: f.designation || undefined, monthlySalaryRupees: f.salary ? Math.round(Number(f.salary)) : undefined, joiningDate: f.joiningDate || undefined,
-    ...(shifts.length ? { shiftId: f.shiftId || null } : {}), ...(statutory.pf ? { noPf: !takePf } : {}), ...(statutory.esi ? { noEsi: !takeEsi } : {}) });
-  // ESI only covers monthly salaries up to Rs 21,000; above that it is never taken, so say so instead of a dead switch.
-  const esiTooHigh = Number(f.salary) > 21000;
+    ...(shifts.length ? { shiftId: f.shiftId || null } : {}), ...(statutory.pf ? { noPf: !takePf } : {}), ...(statutory.esi ? { noEsi: !takeEsi } : {}),
+    allowances: filled.map((a) => ({ name: a.name.trim(), rupees: Number(a.rupees.replace(/[,\s₹]/g, '')) })) });
+  // ESI only covers monthly wages (salary + allowances) up to Rs 21,000; above that it is never taken, so say so instead of a dead switch.
+  const esiTooHigh = Number(f.salary) + filled.reduce((s, a) => s + (Number(a.rupees.replace(/[,\s₹]/g, '')) || 0), 0) > 21000;
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setError('');
     try {
@@ -301,6 +307,17 @@ function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: St
         <label className="field"><span>Mobile number (they sign in with it)</span><input id="staffMobile" value={f.mobile} onChange={set('mobile')} inputMode="tel" required /></label>
         <label className="field"><span>Role (optional)</span><input id="staffRole" value={f.designation} onChange={set('designation')} placeholder="Sales, Cashier, Tailor…" /></label>
         <label className="field"><span>Monthly salary in rupees</span><input id="staffSalary" value={f.salary} onChange={set('salary')} inputMode="numeric" placeholder="14000" /></label>
+        <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0, gap: 8 }}>
+          <legend className="meta" style={{ padding: 0, marginBottom: 6 }}>Allowances each month (travel, food…), on top of the salary. An unpaid day cuts them like the salary.</legend>
+          {allowances.map((a, i) => (
+            <div key={i} className="row" style={{ gap: 8 }}>
+              <input className="grow" aria-label={`Allowance ${i + 1} name`} value={a.name} onChange={setAllowance(i, 'name')} placeholder="Travel" maxLength={30} style={{ minWidth: 0 }} />
+              <input aria-label={`Allowance ${i + 1} rupees a month`} value={a.rupees} onChange={setAllowance(i, 'rupees')} inputMode="numeric" placeholder="₹ 1000" style={{ width: 96 }} />
+              <button type="button" className="link" aria-label={`Remove allowance ${a.name || i + 1}`} onClick={() => setAllowances(allowances.filter((_, j) => j !== i))}>Remove</button>
+            </div>
+          ))}
+          {allowances.length < 6 && <button type="button" className="link" style={{ alignSelf: 'flex-start' }} onClick={() => setAllowances([...allowances, { name: '', rupees: '' }])}>+ Add allowance</button>}
+        </fieldset>
         <label className="field"><span>Joined on</span><input id="staffJoined" type="date" value={f.joiningDate} onChange={set('joiningDate')} /></label>
         {shifts.length > 0 && <label className="field"><span>Shift</span>
           <select id="staffShift" value={f.shiftId} onChange={set('shiftId')}>

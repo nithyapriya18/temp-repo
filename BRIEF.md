@@ -104,6 +104,11 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   out and shown, not taken from pay. The owner can leave one person out from their Staff page. Salary rows, payslip
   PDF, the release audit line and Excel (Staff PF/ESI columns, four Payslips columns) show them; saved payslips keep
   them. Demo: both on, Kiran left out of PF, Priya above the ESI limit. Test Postgres ports moved to 453xx. 210 tests.
+- 3 Dec (night build, round 18): allowances. Staff form → "Allowances each month" (up to 6, e.g. Travel ₹1,000).
+  Each is paid on top of the salary in the same share as the salary (paid days over working days), counts for PT and
+  ESI (also for the Rs 21,000 ESI limit) but not PF. Salary rows, payslip PDF (one line per allowance), release audit,
+  staff edit audit, My pay, Excel (Staff and Payslips columns); saved payslips keep each allowance by name. Demo:
+  Kiran Travel ₹1,500, Sunita Food ₹800. 225 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

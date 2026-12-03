@@ -151,6 +151,30 @@ export interface PayInput {
   overtimeRate?: number;
   /** Shift length in minutes (In to Out, lunch included): the hourly rate is a day's pay over this. */
   shiftMinutes?: number;
+  /** Fixed monthly allowances (travel, food...), each paid in the same share as the salary: paid days over working days. */
+  allowances?: Allowance[];
+}
+
+// ---- Allowances ---------------------------------------------------------------------------------------------
+// Fixed monthly amounts on top of the salary (travel, food, phone...). Each is paid in proportion to paid days, so
+// an unpaid day cuts it the same way it cuts the salary. Allowances count for professional tax and ESI wages, but
+// not for PF (Roll Call takes PF on the salary only, the usual practice for travel and food allowances).
+
+// A type (not an interface) so a list of them can be stored straight into a Prisma Json column.
+export type Allowance = { name: string; amountMinor: number };
+export const MAX_ALLOWANCES = 6;
+
+/** A clean allowance list from whatever is stored (bad entries dropped). */
+export function allowanceList(raw: unknown): Allowance[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((a): a is Allowance => Boolean(a) && typeof a.name === 'string' && a.name.trim() !== '' && Number.isInteger(a.amountMinor) && a.amountMinor > 0)
+    .map((a) => ({ name: a.name.trim(), amountMinor: a.amountMinor })).slice(0, MAX_ALLOWANCES);
+}
+
+/** Each allowance's earned share for the month (paid days over working days), to the paisa. */
+export function allowanceShares(list: Allowance[], paidDays: number, workingDays: number): Allowance[] {
+  if (!workingDays) return [];
+  return list.map((a) => ({ name: a.name, amountMinor: Math.round((a.amountMinor * Math.max(paidDays, 0)) / workingDays) })).filter((a) => a.amountMinor > 0);
 }
 
 /**
@@ -191,11 +215,16 @@ export function computePay(input: PayInput, upTo?: string) {
     .filter((d) => !input.joiningDate || d.date >= input.joiningDate)
     .reduce((s, d) => s + (d.overtimeMinutes ?? 0), 0);
   const overtimeMinor = overtimePayMinor(input.monthlyMinor, working.length, input.shiftMinutes ?? DEFAULT_SHIFT_MINUTES, overtimeMinutes, input.overtimeRate ?? 0);
-  // Overtime is wages, so it counts towards the professional tax slab.
-  const pt = professionalTaxMinor(grossMinor + overtimeMinor, input.month);
+  const allowances = input.allowances ?? [];
+  const allowanceLines = allowanceShares(allowances, counted.length - unpaid, total);
+  const allowanceMinor = allowanceLines.reduce((s, a) => s + a.amountMinor, 0);
+  // Overtime and allowances are wages, so they count towards the professional tax slab.
+  const pt = professionalTaxMinor(grossMinor + overtimeMinor + allowanceMinor, input.month);
   const earnedMinor = grossMinor - unpaidDeductionMinor;
   const pf = input.pf ? pfMinor(earnedMinor) : { employee: 0, employer: 0 };
-  const esi = input.esi ? esiMinor(input.monthlyMinor, earnedMinor + overtimeMinor) : { employee: 0, employer: 0 };
+  // ESI's Rs 21,000 limit looks at the full monthly wages: salary plus allowances.
+  const monthlyAllowances = allowances.reduce((s, a) => s + a.amountMinor, 0);
+  const esi = input.esi ? esiMinor(input.monthlyMinor + monthlyAllowances, earnedMinor + overtimeMinor + allowanceMinor) : { employee: 0, employer: 0 };
   return {
     grossMinor,
     workingDays: counted.length,
@@ -205,14 +234,16 @@ export function computePay(input: PayInput, upTo?: string) {
     unpaidDeductionMinor,
     overtimeMinutes,
     overtimeMinor,
+    allowanceMinor,
+    allowanceLines,
     professionalTaxMinor: pt,
     pfMinor: pf.employee,
     esiMinor: esi.employee,
     /** What the employer pays on top (not taken from the salary; shown so the owner sees the real cost). */
     pfEmployerMinor: pf.employer,
     esiEmployerMinor: esi.employer,
-    netMinor: Math.max(grossMinor + overtimeMinor - unpaidDeductionMinor - pt - pf.employee - esi.employee, 0),
-    earnedSoFarMinor: Math.round((input.monthlyMinor * paidSoFar) / total) + overtimeMinor,
+    netMinor: Math.max(grossMinor + overtimeMinor + allowanceMinor - unpaidDeductionMinor - pt - pf.employee - esi.employee, 0),
+    earnedSoFarMinor: Math.round(((input.monthlyMinor + monthlyAllowances) * paidSoFar) / total) + overtimeMinor,
   };
 }
 

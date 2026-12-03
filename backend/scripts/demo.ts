@@ -41,6 +41,9 @@ for (const [name, designation, salary] of people) {
 // PF and ESI are on. Priya (₹26,000) is above the ESI limit, so only PF comes off her pay; Kiran isn't enrolled in PF.
 await prisma.business.update({ where: { id: b.id }, data: { overtimeRate: 1.5, pfEnabled: true, esiEnabled: true } });
 await prisma.user.updateMany({ where: { businessId: b.id, name: 'Kiran Desai' }, data: { noPf: true } });
+// Allowances on top of the salary: Kiran gets travel for deliveries, Sunita a food allowance.
+await prisma.user.updateMany({ where: { businessId: b.id, name: 'Kiran Desai' }, data: { allowances: [{ name: 'Travel', amountMinor: 150_000 }] } });
+await prisma.user.updateMany({ where: { businessId: b.id, name: 'Sunita Rao' }, data: { allowances: [{ name: 'Food', amountMinor: 80_000 }] } });
 const kiran0 = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: 'Kiran Desai' } });
 const prevSunday = datesOfMonth(prev.toISOString().slice(0, 7)).find((d) => weekday(d) === 0)!;
 await prisma.punch.createMany({ data: [{ businessId: b.id, userId: kiran0.id, date: prevSunday, kind: 'In', time: '10:00', distanceMeters: 25, accuracyMeters: 15 },

@@ -93,6 +93,8 @@ model User {
   /// Left out of PF / ESI even when the business has it on (e.g. not enrolled).
   noPf               Boolean   @default(false)
   noEsi              Boolean   @default(false)
+  /// Fixed monthly allowances on top of the salary: [{ name, amountMinor }], paid in proportion to paid days.
+  allowances         Json      @default("[]")
   createdAt          DateTime  @default(now())
 
   business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
@@ -177,6 +179,9 @@ model Payslip {
   /// Overtime worked that month and what it paid (0 when the business records overtime without paying it).
   overtimeMinutes      Int       @default(0)
   overtimeMinor        Int       @default(0)
+  /// Allowances earned that month (total, and each one by name as it was when the payslip was saved).
+  allowanceMinor       Int       @default(0)
+  allowanceLines       Json      @default("[]")
   netMinor            Int
   status               String    @default("Draft") // Draft | Released
   releasedAt           DateTime?

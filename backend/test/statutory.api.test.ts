@@ -153,13 +153,14 @@ describe('PF and ESI, end to end', () => {
     await wb.xlsx.load(Buffer.from(await xlsx.arrayBuffer()) as unknown as ArrayBuffer);
     const sheetRows = (name: string) => wb.getWorksheet(name)!.getSheetValues().slice(1).map((r) => (r as unknown[]).slice(1));
     const [staffHead, ...staff] = sheetRows('Staff');
-    expect(staffHead.slice(-2)).toEqual(['PF', 'ESI']);
+    const pfCols = (r: unknown[]) => r.slice(8, 10);
+    expect(pfCols(staffHead)).toEqual(['PF', 'ESI']);
     // PF is switched off again by now; ESI is on, and nobody is left out of it.
-    expect(staff.find((r) => r[0] === 'Kiran Desai')!.slice(-2)).toEqual(['No', 'Yes']);
-    expect(staff.find((r) => r[0] === 'Asha Rao')!.slice(-2)).toEqual(['No', 'Yes']);
-    expect(staff.find((r) => r[0] === 'Sita Owner')!.slice(-2)).toEqual(['', '']);
+    expect(pfCols(staff.find((r) => r[0] === 'Kiran Desai')!)).toEqual(['No', 'Yes']);
+    expect(pfCols(staff.find((r) => r[0] === 'Asha Rao')!)).toEqual(['No', 'Yes']);
+    expect(pfCols(staff.find((r) => r[0] === 'Sita Owner')!)).toEqual(['', '']);
     const [slipHead, ...slips] = sheetRows('Payslips');
-    expect(slipHead.slice(-4)).toEqual(['PF (Rs)', 'ESI (Rs)', 'Employer PF (Rs)', 'Employer ESI (Rs)']);
-    expect(slips.find((r) => r[1] === 'Asha Rao')!.slice(-4)).toEqual([1680, 105, 1680, 455]);
+    expect(slipHead.slice(13, 17)).toEqual(['PF (Rs)', 'ESI (Rs)', 'Employer PF (Rs)', 'Employer ESI (Rs)']);
+    expect(slips.find((r) => r[1] === 'Asha Rao')!.slice(13, 17)).toEqual([1680, 105, 1680, 455]);
   });
 });

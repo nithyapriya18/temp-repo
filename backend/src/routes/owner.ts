@@ -12,7 +12,7 @@ import { sendInvoice } from '../lib/invoice.js';
 import { claimListSelect, claimView, payMonthFor, sendPhoto } from '../lib/claims.js';
 import { holidayMap, savedMonths } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveView, overBalance, writeLeaveMarks } from '../lib/leaves.js';
-import { addMinutes, hoursText, leaveRangeProblem, MAIN_SHIFT_NAME, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, shiftHoursText, shiftProblem, timeNowIst, todayIst } from '../lib/rules.js';
+import { addMinutes, allowanceList, hoursText, MAX_ALLOWANCES, type Allowance, leaveRangeProblem, MAIN_SHIFT_NAME, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, shiftHoursText, shiftProblem, timeNowIst, todayIst } from '../lib/rules.js';
 import { business, dayBoard, listShifts, monthDays, salaries } from '../lib/service.js';
 import { isoDate, isoMonth } from '../lib/validate.js';
 
@@ -195,7 +195,15 @@ const staffBody = z.object({ name: z.string().trim().min(2).max(60), mobile: z.s
   /** null = the main shift. */
   shiftId: z.string().nullable().optional(),
   /** Left out of PF / ESI (only matters when the business has it on). */
-  noPf: z.boolean().optional(), noEsi: z.boolean().optional() });
+  noPf: z.boolean().optional(), noEsi: z.boolean().optional(),
+  /** Fixed monthly allowances on top of the salary; the whole list is replaced when given. */
+  allowances: z.array(z.object({ name: z.string().trim().min(1, 'Give each allowance a name.').max(30, 'Keep allowance names under 30 letters.'),
+    rupees: z.number({ message: 'Enter each allowance in whole rupees.' }).int('Enter each allowance in whole rupees.').min(1, 'An allowance must be at least ₹1.').max(1_000_000, 'An allowance can be at most ₹10,00,000.') }))
+    .max(MAX_ALLOWANCES, `At most ${MAX_ALLOWANCES} allowances per person.`)
+    .refine((list) => new Set(list.map((a) => a.name.toLowerCase())).size === list.length, 'Two allowances have the same name.').optional() });
+
+const toAllowances = (list: { name: string; rupees: number }[] | undefined) => list?.map((a) => ({ name: a.name, amountMinor: a.rupees * 100 }));
+const allowancesText = (list: Allowance[]) => (list.length ? list.map((a) => `${a.name} ${rupees(a.amountMinor)}`).join(', ') : 'none');
 
 /** The shift id is one of this business's shifts (or null for the main shift); undefined = not given. */
 async function checkShiftId(businessId: string, shiftId: string | null | undefined) {
@@ -208,7 +216,7 @@ owner.get('/staff', async (req, res) => {
     listShifts(req.user!.businessId), business(req.user!.businessId)]);
   res.json({ pfEnabled: b.pfEnabled, esiEnabled: b.esiEnabled, shifts: shifts.map((s) => ({ id: s.id, name: s.name, hours: shiftHoursText(s) })),
     people: people.map((p) => ({ id: p.id, name: p.name, mobile: p.mobile, designation: p.designation, monthlySalaryMinor: p.monthlySalaryMinor, joiningDate: p.joiningDate, active: p.active, mustChangePassword: p.mustChangePassword,
-      shiftId: p.shiftId, shiftName: shifts.find((s) => s.id === p.shiftId)?.name ?? null, noPf: p.noPf, noEsi: p.noEsi })) });
+      shiftId: p.shiftId, shiftName: shifts.find((s) => s.id === p.shiftId)?.name ?? null, noPf: p.noPf, noEsi: p.noEsi, allowances: allowanceList(p.allowances) })) });
 });
 
 owner.post('/staff', async (req, res) => {
@@ -221,8 +229,9 @@ owner.post('/staff', async (req, res) => {
   const password = tempPassword();
   const u = await prisma.user.create({ data: { businessId: req.user!.businessId, name: body.data.name, mobile, designation: body.data.designation,
     monthlySalaryMinor: body.data.monthlySalaryRupees != null ? body.data.monthlySalaryRupees * 100 : null, joiningDate: body.data.joiningDate ?? todayIst(),
-    shiftId: body.data.shiftId ?? null, noPf: body.data.noPf ?? false, noEsi: body.data.noEsi ?? false, passwordHash: await hashPassword(password), mustChangePassword: true } });
-  await audit(u.businessId, req.user!.id, 'staff.add', u.name);
+    shiftId: body.data.shiftId ?? null, noPf: body.data.noPf ?? false, noEsi: body.data.noEsi ?? false, allowances: toAllowances(body.data.allowances) ?? [],
+    passwordHash: await hashPassword(password), mustChangePassword: true } });
+  await audit(u.businessId, req.user!.id, 'staff.add', `${u.name}${body.data.allowances?.length ? ` (allowances: ${allowancesText(toAllowances(body.data.allowances)!)})` : ''}`);
   res.status(201).json({ id: u.id, mobile, tempPassword: password });
 });
 
@@ -236,7 +245,7 @@ owner.patch('/staff/:id', async (req, res) => {
   if (!(await checkShiftId(u.businessId, body.data.shiftId))) return res.status(400).json({ error: 'Pick one of your shifts.' });
   await prisma.user.update({ where: { id: u.id }, data: { name: body.data.name, mobile: mobile ?? undefined, designation: body.data.designation, joiningDate: body.data.joiningDate, active: body.data.active,
     monthlySalaryMinor: body.data.monthlySalaryRupees != null ? body.data.monthlySalaryRupees * 100 : undefined, shiftId: body.data.shiftId,
-    noPf: body.data.noPf, noEsi: body.data.noEsi,
+    noPf: body.data.noPf, noEsi: body.data.noEsi, allowances: toAllowances(body.data.allowances),
     sessionVersion: body.data.active === false ? { increment: 1 } : undefined } });
   // A shift change is called out: it moves late and overtime for every day not yet on a saved payslip.
   const shiftChange = body.data.shiftId !== undefined && body.data.shiftId !== u.shiftId
@@ -244,7 +253,10 @@ owner.patch('/staff/:id', async (req, res) => {
   // So is being put in or left out of PF / ESI: it changes take-home pay.
   const statutory = [body.data.noPf !== undefined && body.data.noPf !== u.noPf ? ` (PF ${body.data.noPf ? 'off' : 'on'})` : '',
     body.data.noEsi !== undefined && body.data.noEsi !== u.noEsi ? ` (ESI ${body.data.noEsi ? 'off' : 'on'})` : ''].join('');
-  await audit(u.businessId, req.user!.id, 'staff.edit', `${u.name}${shiftChange}${statutory}`);
+  // And a change to allowances, with the new list (saved payslips keep what they paid).
+  const newAllowances = toAllowances(body.data.allowances);
+  const allowanceChange = newAllowances && allowancesText(newAllowances) !== allowancesText(allowanceList(u.allowances)) ? ` (allowances: ${allowancesText(newAllowances)})` : '';
+  await audit(u.businessId, req.user!.id, 'staff.edit', `${u.name}${shiftChange}${statutory}${allowanceChange}`);
   res.json({ ok: true });
 });
 
@@ -282,7 +294,7 @@ owner.post('/salaries/release', async (req, res) => {
   let done = 0;
   for (const r of rows) {
     const data = { grossMinor: r.grossMinor, workingDays: r.workingDays, paidDays: r.paidDays, unpaidDays: r.unpaidDays, unpaidDeductionMinor: r.unpaidDeductionMinor,
-      overtimeMinutes: r.overtimeMinutes, overtimeMinor: r.overtimeMinor, professionalTaxMinor: r.professionalTaxMinor,
+      overtimeMinutes: r.overtimeMinutes, overtimeMinor: r.overtimeMinor, allowanceMinor: r.allowanceMinor, allowanceLines: r.allowanceLines, professionalTaxMinor: r.professionalTaxMinor,
       pfMinor: r.pfMinor, esiMinor: r.esiMinor, pfEmployerMinor: r.pfEmployerMinor, esiEmployerMinor: r.esiEmployerMinor,
       advanceDeductionMinor: r.advanceDeductionMinor, reimbursementMinor: r.reimbursementMinor, netMinor: r.netMinor, status: 'Released', releasedAt: new Date() };
     // The payslip, the advance repayments it takes and the claims it pays back are saved together, or not at all.
@@ -303,7 +315,7 @@ owner.post('/salaries/release', async (req, res) => {
       throw e;
     }
     done++;
-    await audit(b.id, req.user!.id, 'payslip.release', `${r.name} ${month} ${rupees(r.netMinor)}${r.advanceDeductionMinor ? ` (advance ${rupees(r.advanceDeductionMinor)})` : ''}${r.reimbursementMinor ? ` (claims ${rupees(r.reimbursementMinor)})` : ''}${r.pfMinor ? ` (PF ${rupees(r.pfMinor)})` : ''}${r.esiMinor ? ` (ESI ${rupees(r.esiMinor)})` : ''}${r.overtimeMinutes ? ` (overtime ${hoursText(r.overtimeMinutes)}${r.overtimeMinor ? ` ${rupees(r.overtimeMinor)}` : ''})` : ''}`);
+    await audit(b.id, req.user!.id, 'payslip.release', `${r.name} ${month} ${rupees(r.netMinor)}${r.advanceDeductionMinor ? ` (advance ${rupees(r.advanceDeductionMinor)})` : ''}${r.reimbursementMinor ? ` (claims ${rupees(r.reimbursementMinor)})` : ''}${r.allowanceMinor ? ` (allowances ${rupees(r.allowanceMinor)})` : ''}${r.pfMinor ? ` (PF ${rupees(r.pfMinor)})` : ''}${r.esiMinor ? ` (ESI ${rupees(r.esiMinor)})` : ''}${r.overtimeMinutes ? ` (overtime ${hoursText(r.overtimeMinutes)}${r.overtimeMinor ? ` ${rupees(r.overtimeMinor)}` : ''})` : ''}`);
   }
   res.json({ ok: true, released: done });
 });

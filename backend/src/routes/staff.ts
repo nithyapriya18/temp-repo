@@ -7,7 +7,7 @@ import { audit, prisma } from '../lib/db.js';
 import { holidayMap, upcomingHolidays } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, LeaveError, leaveView } from '../lib/leaves.js';
 import { claimListSelect, claimView, parsePhoto, sendPhoto } from '../lib/claims.js';
-import { addDays, addMinutes, checkPlace, CLAIM_CATEGORIES, CLAIM_MAX_AGE_DAYS, claimProblem, isDayOff, isLate, leaveRangeProblem, nextMonth, rupees, timeNowIst, todayIst } from '../lib/rules.js';
+import { addDays, addMinutes, allowanceList, checkPlace, CLAIM_CATEGORIES, CLAIM_MAX_AGE_DAYS, claimProblem, isDayOff, isLate, leaveRangeProblem, nextMonth, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendPayslip } from '../lib/payslip.js';
 import { business, monthDays, payFor, shiftFor } from '../lib/service.js';
 import { isoDate } from '../lib/validate.js';
@@ -68,10 +68,12 @@ staff.get('/pay', async (req, res) => {
   const pay = me.monthlySalaryMinor ? await payFor(b, me, month, days) : null;
   const slips = await prisma.payslip.findMany({ where: { userId: me.id, status: 'Released' }, orderBy: { month: 'desc' }, take: 12 });
   res.json({ month, monthlyMinor: me.monthlySalaryMinor, earnedSoFarMinor: pay?.earnedSoFarMinor ?? 0, days,
+    // Fixed monthly allowances on top of the salary (each paid in the same share as the salary).
+    allowances: allowanceList(me.allowances),
     overtime: { minutes: days.reduce((s, d) => s + (d.overtimeMinutes ?? 0), 0), payMinor: pay?.overtimeMinor ?? 0, rate: b.overtimeRate },
     counts: { present: days.filter((d) => d.status === 'Present').length, late: days.filter((d) => d.status === 'Late').length, halfDay: days.filter((d) => d.status === 'HalfDay').length,
       leave: days.filter((d) => d.status === 'Leave').reduce((s, d) => s + (d.half ? 0.5 : 1), 0), absent: days.filter((d) => d.status === 'Absent').length },
-    payslips: slips.map((s) => ({ id: s.id, month: s.month, netMinor: s.netMinor, unpaidDays: s.unpaidDays })) });
+    payslips: slips.map((s) => ({ id: s.id, month: s.month, netMinor: s.netMinor, unpaidDays: s.unpaidDays, allowanceMinor: s.allowanceMinor })) });
 });
 
 staff.get('/advances', async (req, res) => {

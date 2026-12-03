@@ -5,7 +5,7 @@ import { activeAdvancesByUser } from './advances.js';
 import { claimsForMonth } from './claims.js';
 import { holidayMap } from './holidays.js';
 import { defaultType, ensureLeaveTypes, leaveUsed } from './leaves.js';
-import { addMinutes, advanceDeductions, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, isDayOff, leaveLeft, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
+import { addMinutes, advanceDeductions, allowanceList, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, isDayOff, leaveLeft, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
 
 export async function business(id: string) {
   return prisma.business.findUniqueOrThrow({ where: { id } });
@@ -109,7 +109,7 @@ export async function payFor(b: Business, u: User, month: string, days: MonthDay
   // A plain owner Leave mark counts against the default type, sharing its pool.
   const typed = days.map((d) => (d.status === 'Leave' && !d.leaveTypeId && left.defaultId ? { ...d, leaveTypeId: left.defaultId } : d));
   return computePay({ monthlyMinor: u.monthlySalaryMinor ?? 0, month, days: typed, paidLeaveLeft: left.defaultLeft, leaveLeftByType: left.byType, joiningDate: u.joiningDate,
-    overtimeRate: b.overtimeRate, shiftMinutes, pf: b.pfEnabled && !u.noPf, esi: b.esiEnabled && !u.noEsi }, todayIst());
+    overtimeRate: b.overtimeRate, shiftMinutes, pf: b.pfEnabled && !u.noPf, esi: b.esiEnabled && !u.noEsi, allowances: allowanceList(u.allowances) }, todayIst());
 }
 
 /** Salaries for a month: released payslips stay as they were; everyone else is worked out from attendance now. */
@@ -125,7 +125,8 @@ export async function salaries(b: Business, month: string) {
     const common = { userId: u.id, name: u.name, mobile: u.mobile, monthlyMinor: u.monthlySalaryMinor!, released: Boolean(slip), payslipId: slip?.id ?? null };
     if (slip) {
       rows.push({ ...common, grossMinor: slip.grossMinor, workingDays: slip.workingDays, paidDays: slip.paidDays, unpaidDays: slip.unpaidDays,
-        unpaidDeductionMinor: slip.unpaidDeductionMinor, overtimeMinutes: slip.overtimeMinutes, overtimeMinor: slip.overtimeMinor, professionalTaxMinor: slip.professionalTaxMinor,
+        unpaidDeductionMinor: slip.unpaidDeductionMinor, overtimeMinutes: slip.overtimeMinutes, overtimeMinor: slip.overtimeMinor,
+        allowanceMinor: slip.allowanceMinor, allowanceLines: allowanceList(slip.allowanceLines), professionalTaxMinor: slip.professionalTaxMinor,
         pfMinor: slip.pfMinor, esiMinor: slip.esiMinor, pfEmployerMinor: slip.pfEmployerMinor, esiEmployerMinor: slip.esiEmployerMinor, advanceDeductionMinor: slip.advanceDeductionMinor,
         advanceLines: [] as { advanceId: string; amountMinor: number }[], reimbursementMinor: slip.reimbursementMinor,
         claimLines: [] as { claimId: string; amountMinor: number }[], netMinor: slip.netMinor });
@@ -137,7 +138,8 @@ export async function salaries(b: Business, month: string) {
     const claimLines = claims.get(u.id) ?? [];
     const reimbursementMinor = claimLines.reduce((s, c) => s + c.amountMinor, 0);
     rows.push({ ...common, grossMinor: pay.grossMinor, workingDays: pay.workingDays, paidDays: pay.paidDays, unpaidDays: pay.unpaidDays,
-      unpaidDeductionMinor: pay.unpaidDeductionMinor, overtimeMinutes: pay.overtimeMinutes, overtimeMinor: pay.overtimeMinor, professionalTaxMinor: pay.professionalTaxMinor,
+      unpaidDeductionMinor: pay.unpaidDeductionMinor, overtimeMinutes: pay.overtimeMinutes, overtimeMinor: pay.overtimeMinor,
+      allowanceMinor: pay.allowanceMinor, allowanceLines: pay.allowanceLines, professionalTaxMinor: pay.professionalTaxMinor,
       pfMinor: pay.pfMinor, esiMinor: pay.esiMinor, pfEmployerMinor: pay.pfEmployerMinor, esiEmployerMinor: pay.esiEmployerMinor, advanceDeductionMinor: adv.totalMinor,
       advanceLines: adv.lines, reimbursementMinor, claimLines, netMinor: pay.netMinor - adv.totalMinor + reimbursementMinor });
   }

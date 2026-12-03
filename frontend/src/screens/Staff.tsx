@@ -114,7 +114,7 @@ export function StaffHome({ me }: { me: Me }) {
 }
 
 interface Pay { month: string; monthlyMinor: number | null; earnedSoFarMinor: number; days: { date: string; status: string; half?: boolean; overtimeMinutes?: number }[];
-  overtime?: { minutes: number; payMinor: number; rate: number };
+  overtime?: { minutes: number; payMinor: number; rate: number }; allowances?: { name: string; amountMinor: number }[];
   counts: { present: number; late: number; halfDay?: number; leave: number; absent: number }; payslips: { id: string; month: string; netMinor: number; unpaidDays: number }[] }
 
 export function StaffPay() {
@@ -129,6 +129,7 @@ export function StaffPay() {
       <div style={{ fontSize: 13, opacity: .85 }}>Earned so far in {monthName(p.month).split(' ')[0]}</div>
       <div className="big-money">{rupees(p.earnedSoFarMinor)}</div>
       <div style={{ fontSize: 13, opacity: .85 }}>{p.monthlyMinor ? `of ${rupees(p.monthlyMinor)} a month` : 'The owner hasn’t added your salary yet'}</div>
+      {p.monthlyMinor && p.allowances?.length ? <div style={{ fontSize: 13, opacity: .85 }}>plus {p.allowances.map((a) => `${a.name} ${rupees(a.amountMinor)}`).join(', ')}</div> : null}
     </div>
     <div className="counts">
       <div className="count s-Present"><b>{p.counts.present}</b><span>present</span></div>

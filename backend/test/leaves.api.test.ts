@@ -272,6 +272,13 @@ describe('leaves, end to end', () => {
     expect(sunita.pfMinor).toBeGreaterThan(0);
     expect(sunita.esiMinor).toBeGreaterThan(0);
     expect(sunita.esiEmployerMinor).toBeGreaterThan(sunita.esiMinor);
+    // Allowances: Kiran's travel (₹1,500) and Sunita's food (₹800), each paid in proportion to paid days; nobody else has any.
+    expect(kiran.allowanceLines.map((a) => a.name)).toEqual(['Travel']);
+    expect(kiran.allowanceMinor).toBeGreaterThan(0);
+    expect(kiran.allowanceMinor).toBeLessThanOrEqual(150_000);
+    expect(sunita.allowanceLines.map((a) => a.name)).toEqual(['Food']);
+    expect(sunita.allowanceMinor).toBeLessThanOrEqual(80_000);
+    expect(prevRows.filter((r) => r.allowanceMinor > 0).map((r) => r.name).sort()).toEqual(['Kiran Desai', 'Sunita Rao']);
     // Billing: one Roll Call invoice for last month (all 8 staff tracked, ₹49 each), waiting to be marked as paid.
     const invoices = await prisma.invoice.findMany({ where: { businessId: b.id } });
     expect(invoices).toHaveLength(1);
