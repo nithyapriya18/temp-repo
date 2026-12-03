@@ -34,6 +34,21 @@ export function leavingCard(firstName: string, leftOn: string | null | undefined
     body: `${keeps.trim()}${kept ? ' Once the last salary is paid, you don’t need these. Remove them so a copy of their ID isn’t lying around. Attendance and payslips stay.' : ''}` };
 }
 
+/** Today's date in India ("2026-12-04"), the default and the latest "last day at work". */
+export const todayInIndia = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+
+/**
+ * The line under the "Last day at work" box. `stillHere`: they are being marked as left now (not a change of the day
+ * for someone already gone).
+ */
+export function lastDayHint(firstName: string, day: string, today: string, stillHere: boolean): string {
+  if (!day) return 'Pick the last day they worked.';
+  const signOut = stillHere ? ` ${firstName} is signed out and can’t punch in any more.` : '';
+  if (day > today) return 'The last day can’t be after today.';
+  const pay = day === today ? 'Their pay counts up to today' : `Their pay counts up to ${leftDay(day)}; the days after it aren’t paid or counted as absent`;
+  return `${pay}. Save their last payslip on Salaries for ${monthWords(day.slice(0, 7))}.${signOut}`;
+}
+
 /** The second line under a leaver on the Staff list (empty when there is nothing to say). */
 export function leftRowNote(kept: string, leftOn: string | null | undefined, lastSavedMonth: string | null | undefined): string {
   const notSaved = lastSalary(leftOn, lastSavedMonth).state === 'notSaved';

@@ -203,6 +203,11 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   that last payslip straight away ("Save last") instead of waiting for the month to end. The Staff list and the
   leaver's card say "Last salary not saved yet" until it is. Staff asking or cancelling leave in a saved month now
   read "Your payslip for…" instead of their own name (Hindi, Kannada, Tamil too). 385 tests.
+- 4 Dec (night build, round 39): the last day at work. Mark as left now opens a "Last day at work" date (today by
+  default) with a line saying where pay stops, so an owner who marks someone late still pays them exactly. The day
+  can't be after today, before they joined, or inside a month whose payslip is already saved. A leaver's sheet has
+  "Change last day" (same checks) to correct it. Both are in the log ("marked as left, last day 12 Nov 2026",
+  "last day 12 Nov 2026 → 20 Nov 2026"). 391 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

@@ -610,6 +610,32 @@ export const addDays = (date: string, n: number) => {
   return d.toISOString().slice(0, 10);
 };
 
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const SHORT_MONTHS = MONTH_NAMES.map((m) => m.slice(0, 3));
+/** "2026-11-04" → "4 Nov 2026". */
+export const dayWords = (date: string) => `${Number(date.slice(8, 10))} ${SHORT_MONTHS[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
+
+/**
+ * The earliest day someone can be marked as having left: not before they joined, and not inside a month whose
+ * payslip is already saved (that payslip paid the whole month, so the earliest is its last day).
+ */
+export function earliestLeftOn(joiningDate: string | null | undefined, lastSavedMonth: string | null | undefined): string | null {
+  const afterSaved = lastSavedMonth ? addDays(`${nextMonth(lastSavedMonth)}-01`, -1) : null;
+  if (!afterSaved) return joiningDate ?? null;
+  if (!joiningDate) return afterSaved;
+  return joiningDate > afterSaved ? joiningDate : afterSaved;
+}
+
+/** Why this "last day at work" can't be used, or null. */
+export function leftOnProblem(leftOn: string, ctx: { today: string; joiningDate?: string | null; lastSavedMonth?: string | null; firstName: string }): string | null {
+  if (!isRealDate(leftOn)) return 'Pick the last day they worked.';
+  if (leftOn > ctx.today) return 'The last day can’t be after today.';
+  if (ctx.joiningDate && leftOn < ctx.joiningDate) return `${ctx.firstName} joined on ${dayWords(ctx.joiningDate)}. Pick that day or later.`;
+  const earliest = earliestLeftOn(null, ctx.lastSavedMonth);
+  if (earliest && leftOn < earliest) return `${ctx.firstName}’s payslip for ${MONTH_NAMES[Number(earliest.slice(5, 7)) - 1]} ${earliest.slice(0, 4)} is already saved and pays the whole month. Pick ${dayWords(earliest)} or later.`;
+  return null;
+}
+
 /** The working days from `from` to `to` (both included), skipping the weekly off, business holidays and days before joining. */
 export function leaveWorkingDays(from: string, to: string, weeklyOff: number, joiningDate?: string | null, holidays?: ReadonlySet<string>): string[] {
   const out: string[] = [];

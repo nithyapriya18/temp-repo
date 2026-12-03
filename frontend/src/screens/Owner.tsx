@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Me } from '../App';
 import { api, dayName, hours, LABEL, monthName, OT_RATES, readLocation, rupees, short } from '../api';
-import { lastSalary, leavingCard, leftDay, leftRowNote } from '../leaving';
+import { lastDayHint, lastSalary, leavingCard, leftDay, leftRowNote, todayInIndia } from '../leaving';
 import { noOutLine, noOutPayNote, stillInNote, stillInText, weekdayName } from '../stillin';
 import { copy, Icon, Sheet, ThemeSwitch } from '../ui';
 import { OwnerAdvances } from './Advances';
@@ -393,6 +393,13 @@ function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: St
   };
   const reset = async () => { try { const r = await api<{ tempPassword: string }>(`/owner/staff/${person!.id}/reset-password`, {}); onSaved({ name: person!.name, mobile: person!.mobile, tempPassword: r.tempPassword }); } catch (err) { setError((err as Error).message); } };
   const toggle = async () => { try { await api(`/owner/staff/${person!.id}`, { active: !person!.active }, 'PATCH'); onSaved(); } catch (err) { setError((err as Error).message); } };
+  // Marking as left (or fixing the day for someone gone) asks for the last day at work first; pay stops at that day.
+  const today = todayInIndia();
+  const [lastDay, setLastDay] = useState<string | null>(null);
+  const saveLastDay = async () => {
+    setError('');
+    try { await api(`/owner/staff/${person!.id}`, person!.active ? { active: false, leftOn: lastDay } : { leftOn: lastDay }, 'PATCH'); onSaved(); } catch (err) { setError((err as Error).message); }
+  };
   // Someone who has left: offer to remove their papers and personal details (two taps; attendance and payslips stay).
   const kept = person && !person.active ? keptAfterLeaving(person) : '';
   const salaryOpen = Boolean(person && !person.active && lastSalary(person.leftOn, person.lastSavedMonth).state === 'notSaved');
@@ -463,9 +470,19 @@ function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: St
           <span>Manager<span className="meta" style={{ display: 'block' }}>Can mark days, fix punch times, and answer leave and bills for the team. Never sees pay, salaries, reports, billing or settings, and can’t answer for their own days.</span></span></label>}
         {error && <div className="error">{error}</div>}
         <button className="btn">{person ? 'Save' : 'Add and get sign-in'}</button>
-        {person && <div className="row" style={{ justifyContent: 'space-between' }}>
+        {person && lastDay !== null && <div className="card stack" role="region" aria-label={person.active ? 'Mark as left' : 'Change last day'} style={{ gap: 8 }}>
+          <label className="field"><span>Last day at work</span>
+            <input id="staffLeftOn" type="date" value={lastDay} min={person.joiningDate ?? undefined} max={today} onChange={(e) => setLastDay(e.target.value)} /></label>
+          <p className="meta" style={{ margin: 0 }}>{lastDayHint(person.name.split(' ')[0], lastDay, today, person.active)}</p>
+          <div className="row" style={{ gap: 8 }}>
+            <button type="button" className="btn grow" onClick={saveLastDay} disabled={!lastDay}>{person.active ? `Mark ${person.name.split(' ')[0]} as left` : 'Save last day'}</button>
+            <button type="button" className="btn soft" onClick={() => { setLastDay(null); setError(''); }}>Cancel</button>
+          </div>
+        </div>}
+        {person && lastDay === null && <div className="row" style={{ justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
           <button type="button" className="link" onClick={reset}>Reset password</button>
-          <button type="button" className="link" onClick={toggle}>{person.active ? 'Mark as left' : 'Bring back'}</button>
+          {!person.active && person.leftOn && <button type="button" className="link" onClick={() => setLastDay(person.leftOn!)}>Change last day</button>}
+          <button type="button" className="link" onClick={person.active ? () => setLastDay(today) : toggle}>{person.active ? 'Mark as left' : 'Bring back'}</button>
         </div>}
       </form>
       {person && <OwnerPapers personId={person.id} first={person.name.split(' ')[0]} />}

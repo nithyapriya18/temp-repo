@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import EmbeddedPostgres from 'embedded-postgres';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { todayIst } from '../src/lib/rules.js';
+import { addDays, dayWords, todayIst } from '../src/lib/rules.js';
 
 // Its own port block (see advances.api.test.ts), since test files run side by side.
 const PORT = 45500 + Math.floor(Math.random() * 9);
@@ -216,6 +216,84 @@ describe('a leaver’s last salary', () => {
     expect((await salaryRows(owner, lastMonth)).some((r) => r.userId === meena.id && !r.released)).toBe(false);
     await prisma.user.update({ where: { id: meena.id }, data: { active: true } });
   }, 30_000);
+});
+
+describe('the last day at work', () => {
+  const thisMonth = todayIst().slice(0, 7);
+  const lastMonth = shiftMonth(thisMonth, -1);
+  const monthBefore = shiftMonth(thisMonth, -2);
+  const patch = async (jar: Jar, id: string, body: unknown) => call(jar, `/owner/staff/${id}`, body, 'PATCH');
+
+  it('is picked when marking as left: not after today, not before joining, not inside a saved month', async () => {
+    const owner = await login('9000000001');
+    const arjun = await person('Arjun Gowda');
+    const joined = `${shiftMonth(thisMonth, -6)}-01`;
+    await prisma.user.update({ where: { id: arjun.id }, data: { joiningDate: joined } });
+    // The demo saved the month before last for him.
+    expect(await prisma.payslip.count({ where: { userId: arjun.id, month: monthBefore, status: 'Released' } })).toBe(1);
+
+    expect(await patch(owner, arjun.id, { leftOn: `${lastMonth}-12` })).toMatchObject({ status: 400, data: { error: 'Mark Arjun as left to set their last day.' } });
+    expect(await patch(owner, arjun.id, { active: false, leftOn: addDays(todayIst(), 1) })).toMatchObject({ status: 400, data: { error: 'The last day can’t be after today.' } });
+    expect(await patch(owner, arjun.id, { active: false, leftOn: addDays(joined, -1) })).toMatchObject({ status: 400, data: { error: `Arjun joined on ${dayWords(joined)}. Pick that day or later.` } });
+    const endOfSaved = addDays(`${lastMonth}-01`, -1);
+    const savedName = new Date(`${monthBefore}-01T00:00:00Z`).toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    expect(await patch(owner, arjun.id, { active: false, leftOn: `${monthBefore}-15` })).toMatchObject({ status: 400,
+      data: { error: `Arjun’s payslip for ${savedName} is already saved and pays the whole month. Pick ${dayWords(endOfSaved)} or later.` } });
+    expect(await patch(owner, arjun.id, { active: false, leftOn: '2026-02-30' })).toMatchObject({ status: 400 });
+    // Nothing was changed by the refusals.
+    expect(await person('Arjun Gowda')).toMatchObject({ active: true, leftOn: null });
+
+    const sessionBefore = (await person('Arjun Gowda')).sessionVersion;
+    expect((await patch(owner, arjun.id, { active: false, leftOn: `${lastMonth}-12` })).status).toBe(200);
+    const after = await person('Arjun Gowda');
+    expect(after).toMatchObject({ active: false, leftOn: `${lastMonth}-12` });
+    expect(after.sessionVersion).toBe(sessionBefore + 1);
+    expect((await lastEdit('staff.edit', 'Arjun Gowda')).detail).toBe(`Arjun Gowda (marked as left, last day ${dayWords(`${lastMonth}-12`)})`);
+    // His last salary is last month's, paid up to the 12th; he isn't on this month's.
+    const rows = (await call<{ rows: SalaryRow[] }>(owner, `/owner/salaries?month=${lastMonth}`)).data.rows;
+    expect(rows.find((r) => r.userId === arjun.id)).toMatchObject({ leftOn: `${lastMonth}-12`, released: false });
+    expect((await call<{ rows: SalaryRow[] }>(owner, `/owner/salaries?month=${thisMonth}`)).data.rows.some((r) => r.userId === arjun.id)).toBe(false);
+  }, 30_000);
+
+  it('can be corrected for someone already gone, with the same checks, and is logged as a change', async () => {
+    const owner = await login('9000000001');
+    const arjun = await person('Arjun Gowda');
+    expect((await patch(owner, arjun.id, { leftOn: `${lastMonth}-20` })).status).toBe(200);
+    expect(await person('Arjun Gowda')).toMatchObject({ active: false, leftOn: `${lastMonth}-20` });
+    expect((await lastEdit('staff.edit', 'Arjun Gowda')).detail).toBe(`Arjun Gowda (last day ${dayWords(`${lastMonth}-12`)} → ${dayWords(`${lastMonth}-20`)})`);
+    expect((await patch(owner, arjun.id, { leftOn: `${monthBefore}-10` })).status).toBe(400);
+    // The day the saved month ends is fine; he is then off last month's Salaries.
+    const endOfSaved = addDays(`${lastMonth}-01`, -1);
+    expect((await patch(owner, arjun.id, { leftOn: endOfSaved })).status).toBe(200);
+    expect((await call<{ rows: SalaryRow[] }>(owner, `/owner/salaries?month=${lastMonth}`)).data.rows.some((r) => r.userId === arjun.id)).toBe(false);
+    // Saving the sheet with the same day logs no change.
+    expect((await patch(owner, arjun.id, { leftOn: endOfSaved })).status).toBe(200);
+    expect((await lastEdit('staff.edit', 'Arjun Gowda')).detail).toBe('Arjun Gowda');
+  }, 30_000);
+
+  it('the manager can’t set it; bringing someone back clears it whatever is sent', async () => {
+    const owner = await login('9000000001');
+    const arjun = await person('Arjun Gowda');
+    const priya = await login('9000000005');
+    expect((await patch(priya, arjun.id, { leftOn: `${lastMonth}-25` })).status).toBe(403);
+    expect((await patch(owner, arjun.id, { active: true, leftOn: `${lastMonth}-25` })).status).toBe(200);
+    expect(await person('Arjun Gowda')).toMatchObject({ active: true, leftOn: null });
+    expect((await lastEdit('staff.edit', 'Arjun Gowda')).detail).toBe('Arjun Gowda (brought back)');
+    // Marking as left with no day given still means today.
+    expect((await patch(owner, arjun.id, { active: false })).status).toBe(200);
+    expect((await person('Arjun Gowda')).leftOn).toBe(todayIst());
+    expect((await patch(owner, arjun.id, { active: true })).status).toBe(200);
+  }, 30_000);
+
+  it('the line under the box says where pay stops', async () => {
+    const { lastDayHint, todayInIndia } = await import('../../frontend/src/leaving');
+    expect(todayInIndia(new Date('2026-12-03T20:00:00Z'))).toBe('2026-12-04');
+    expect(lastDayHint('Ravi', '2026-12-04', '2026-12-04', true)).toBe('Their pay counts up to today. Save their last payslip on Salaries for December 2026. Ravi is signed out and can’t punch in any more.');
+    expect(lastDayHint('Ravi', '2026-11-28', '2026-12-04', true)).toBe('Their pay counts up to 28 Nov 2026; the days after it aren’t paid or counted as absent. Save their last payslip on Salaries for November 2026. Ravi is signed out and can’t punch in any more.');
+    expect(lastDayHint('Ravi', '2026-11-28', '2026-12-04', false)).toBe('Their pay counts up to 28 Nov 2026; the days after it aren’t paid or counted as absent. Save their last payslip on Salaries for November 2026.');
+    expect(lastDayHint('Ravi', '2026-12-05', '2026-12-04', true)).toBe('The last day can’t be after today.');
+    expect(lastDayHint('Ravi', '', '2026-12-04', true)).toBe('Pick the last day they worked.');
+  });
 });
 
 describe('what the Staff screen says after someone leaves', () => {

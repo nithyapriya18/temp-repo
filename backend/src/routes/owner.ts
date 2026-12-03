@@ -13,7 +13,7 @@ import { claimListSelect, claimView, payMonthFor, sendPhoto } from '../lib/claim
 import { addDocument, cleanProfile, DOC_KIND_TEXT, DOC_KINDS, listDocuments, maskAccount, MAX_DOCS_PER_PERSON, profileView, removeDocument, sendDocument } from '../lib/documents.js';
 import { holidayMap, savedMonths } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveView, overBalance, writeLeaveMarks } from '../lib/leaves.js';
-import { clockAfter, nightSplit, allowanceList, asPayType, PAY_TYPES, payText, type PayType, hoursText, MAX_ALLOWANCES, type Allowance, leaveRangeProblem, MAIN_SHIFT_NAME, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, shiftHoursText, shiftProblem, timeNowIst, todayIst } from '../lib/rules.js';
+import { dayWords, leftOnProblem, clockAfter, nightSplit, allowanceList, asPayType, PAY_TYPES, payText, type PayType, hoursText, MAX_ALLOWANCES, type Allowance, leaveRangeProblem, MAIN_SHIFT_NAME, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, shiftHoursText, shiftProblem, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendRegister } from '../lib/register.js';
 import { reportMonths, sendReport } from '../lib/reports.js';
 import { business, ClaimsChanged, dayBoard, listShifts, shiftFor, monthDays, noOutRows, registerRows, releasePayslips, stillInBoard } from '../lib/service.js';
@@ -282,7 +282,7 @@ owner.post('/staff', async (req, res) => {
 });
 
 owner.patch('/staff/:id', async (req, res) => {
-  const body = staffBody.partial().extend({ active: z.boolean().optional(), manager: z.boolean().optional() }).safeParse(req.body);
+  const body = staffBody.partial().extend({ active: z.boolean().optional(), manager: z.boolean().optional(), leftOn: isoDate.optional() }).safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: body.error.issues[0].message });
   const u = await prisma.user.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId, role: 'Staff' } });
   if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
@@ -298,11 +298,21 @@ owner.patch('/staff/:id', async (req, res) => {
   if ('error' in profile) return res.status(400).json({ error: profile.error });
   const leaving = body.data.active === false && u.active;
   const back = body.data.active === true && !u.active;
+  // The last day at work: given when marking as left (defaults to today), or to correct it for someone already gone.
+  // It can't be after today, before they joined, or inside a month whose payslip already paid them in full.
+  const lastDayGiven = body.data.leftOn !== undefined && !back;
+  if (lastDayGiven && u.active && !leaving) return res.status(400).json({ error: `Mark ${u.name.split(' ')[0]} as left to set their last day.` });
+  if (lastDayGiven) {
+    const saved = await prisma.payslip.aggregate({ where: { userId: u.id, status: 'Released' }, _max: { month: true } });
+    const problem = leftOnProblem(body.data.leftOn!, { today: todayIst(), joiningDate: body.data.joiningDate ?? u.joiningDate, lastSavedMonth: saved._max.month, firstName: u.name.split(' ')[0] });
+    if (problem) return res.status(400).json({ error: problem });
+  }
+  const newLeftOn = leaving ? body.data.leftOn ?? todayIst() : back ? null : lastDayGiven ? body.data.leftOn : undefined;
   await prisma.user.update({ where: { id: u.id }, data: { ...profile.data, name: body.data.name, mobile: mobile ?? undefined, designation: body.data.designation, joiningDate: body.data.joiningDate, active: body.data.active,
     monthlySalaryMinor: body.data.monthlySalaryRupees != null ? body.data.monthlySalaryRupees * 100 : undefined, payType: body.data.payType, shiftId: body.data.shiftId,
     noPf: body.data.noPf, noEsi: body.data.noEsi, allowances: toAllowances(body.data.allowances), isManager: body.data.manager,
     // The day they left is kept (for the "still kept" reminder); bringing them back clears it.
-    leftOn: leaving ? todayIst() : back ? null : undefined,
+    leftOn: newLeftOn,
     sessionVersion: body.data.active === false ? { increment: 1 } : undefined } });
   // A shift change is called out: it moves late and overtime for every day not yet on a saved payslip.
   const shiftChange = body.data.shiftId !== undefined && body.data.shiftId !== u.shiftId
@@ -324,7 +334,10 @@ owner.patch('/staff/:id', async (req, res) => {
   const newIfsc = p.bankIfsc !== undefined ? p.bankIfsc : u.bankIfsc;
   const bankChange = newAccount !== u.bankAccount || newIfsc !== u.bankIfsc ? ` (bank → ${newAccount ? maskAccount(newAccount) : 'none'}${newIfsc ? ` ${newIfsc}` : ''})` : '';
   const detailsChange = (['emergencyName', 'emergencyMobile', 'address'] as const).some((k) => p[k] !== undefined && p[k] !== u[k]) ? ' (details)' : '';
-  const leftChange = leaving ? ' (marked as left)' : back ? ' (brought back)' : '';
+  const lastDayText = newLeftOn && newLeftOn !== todayIst() ? `, last day ${dayWords(newLeftOn)}` : '';
+  const leftChange = leaving ? ` (marked as left${lastDayText})`
+    : back ? ' (brought back)'
+    : newLeftOn && newLeftOn !== u.leftOn ? ` (last day ${u.leftOn ? `${dayWords(u.leftOn)} → ` : ''}${dayWords(newLeftOn)})` : '';
   await audit(u.businessId, req.user!.id, 'staff.edit', `${u.name}${leftChange}${payChange}${shiftChange}${statutory}${allowanceChange}${managerChange}${bankChange}${detailsChange}`);
   res.json({ ok: true });
 });

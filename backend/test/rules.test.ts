@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkPlace, computePay, datesOfMonth, dayStatus, isLate, normaliseMobile, professionalTaxMinor, type DayStatus } from '../src/lib/rules.js';
+import { dayWords, earliestLeftOn, leftOnProblem, checkPlace, computePay, datesOfMonth, dayStatus, isLate, normaliseMobile, professionalTaxMinor, type DayStatus } from '../src/lib/rules.js';
 
 const base = { today: '2026-12-01', weeklyOff: 0, shiftStart: '09:30', graceMinutes: 10 };
 
@@ -76,6 +76,29 @@ describe('checkPlace', () => {
   it('inside', () => expect(checkPlace({ latitude: 12.9257, longitude: 77.5937, accuracy: 20 }, shop, 100).result).toBe('inside'));
   it('outside', () => expect(checkPlace({ latitude: 12.935, longitude: 77.5937, accuracy: 20 }, shop, 100).result).toBe('outside'));
   it('too rough', () => expect(checkPlace({ latitude: 12.9255, longitude: 77.5937, accuracy: 500 }, shop, 100).result).toBe('too-rough'));
+});
+
+describe('the last day at work', () => {
+  it('earliest is the later of joining and the end of the last saved month (a year boundary too)', () => {
+    expect(earliestLeftOn(null, null)).toBeNull();
+    expect(earliestLeftOn('2026-03-09', null)).toBe('2026-03-09');
+    expect(earliestLeftOn(null, '2026-02')).toBe('2026-02-28');
+    expect(earliestLeftOn(null, '2024-02')).toBe('2024-02-29');
+    expect(earliestLeftOn(null, '2025-12')).toBe('2025-12-31');
+    expect(earliestLeftOn('2026-01-05', '2025-12')).toBe('2026-01-05');
+    expect(earliestLeftOn('2025-06-01', '2025-12')).toBe('2025-12-31');
+  });
+  it('says why a day can’t be used', () => {
+    const ctx = { today: '2026-12-04', joiningDate: '2026-03-09', lastSavedMonth: '2026-10', firstName: 'Ravi' };
+    expect(leftOnProblem('2026-11-01', ctx)).toBeNull();
+    expect(leftOnProblem('2026-10-31', ctx)).toBeNull();
+    expect(leftOnProblem('2026-12-04', ctx)).toBeNull();
+    expect(leftOnProblem('2026-12-05', ctx)).toBe('The last day can’t be after today.');
+    expect(leftOnProblem('2026-10-30', ctx)).toBe('Ravi’s payslip for October 2026 is already saved and pays the whole month. Pick 31 Oct 2026 or later.');
+    expect(leftOnProblem('2026-03-08', { ...ctx, lastSavedMonth: null })).toBe('Ravi joined on 9 Mar 2026. Pick that day or later.');
+    expect(leftOnProblem('2026-02-30', ctx)).toBe('Pick the last day they worked.');
+    expect(dayWords('2026-01-07')).toBe('7 Jan 2026');
+  });
 });
 
 describe('normaliseMobile', () => {
