@@ -5,7 +5,7 @@ import { activeAdvancesByUser } from './advances.js';
 import { claimsForMonth } from './claims.js';
 import { holidayMap } from './holidays.js';
 import { defaultType, ensureLeaveTypes, leaveUsed } from './leaves.js';
-import { clockAfter, isOvernight, nightSplit, advanceDeductions, allowanceList, asPayType, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, hoursText, isDayOff, leaveLeft, paidMinutes, payText, rupees, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
+import { clockAfter, crossesMidnight, isOvernight, nightSplit,advanceDeductions, allowanceList, asPayType, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, hoursText, isDayOff, leaveLeft, paidMinutes, payText, rupees, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
 
 export async function business(id: string) {
   return prisma.business.findUniqueOrThrow({ where: { id } });
@@ -81,11 +81,13 @@ export async function monthDays(b: Business, users: User[], month: string) {
       if (status === 'Leave' && mark?.half) day.half = true;
       if (holiday) day.holiday = holidays.get(date);
       if (dayOff) day.dayOff = true;
-      const ot = beforeJoining ? 0 : dayOvertimeMinutes({ timeIn, timeOut, shiftMinutes: shift.minutes, dayOff, mark: mark?.status, night: split != null });
+      // A night shift, or a day-shift Out tapped after midnight: the hours go round midnight.
+      const night = crossesMidnight(split, timeIn, timeOut);
+      const ot = beforeJoining ? 0 : dayOvertimeMinutes({ timeIn, timeOut, shiftMinutes: shift.minutes, dayOff, mark: mark?.status, night });
       if (ot) day.overtimeMinutes = ot;
       // Hourly pay comes from the punches: In to Out, less lunch.
       if (asPayType(u.payType) === 'Hourly' && !beforeJoining) {
-        const worked = paidMinutes({ timeIn, lunchOut: at('LunchOut'), lunchIn: at('LunchIn'), timeOut, night: split != null });
+        const worked = paidMinutes({ timeIn, lunchOut: at('LunchOut'), lunchIn: at('LunchIn'), timeOut, night });
         if (worked) day.workedMinutes = worked;
       }
       return day;

@@ -8,7 +8,7 @@ import { audit, prisma } from '../lib/db.js';
 import { holidayMap, upcomingHolidays } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, LeaveError, leaveView } from '../lib/leaves.js';
 import { claimListSelect, claimView, parsePhoto, sendPhoto } from '../lib/claims.js';
-import { addDays, clockAfter, isOvernight, nightSplit, workDate, allowanceList, asPayType, checkPlace, CLAIM_CATEGORIES, CLAIM_MAX_AGE_DAYS, claimProblem, isDayOff, isLate, LATE_REASON_MIN, leaveRangeProblem, nextMonth, reasonLetters, rupees, timeNowIst, todayIst } from '../lib/rules.js';
+import { addDays, clockAfter, isOvernight, nightSplit, workDate, allowanceList, asPayType, checkPlace, CLAIM_CATEGORIES, CLAIM_MAX_AGE_DAYS, claimProblem, isDayOff, isLate, LATE_REASON_MIN, lateOutOpen, leaveRangeProblem, nextMonth, reasonLetters, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendPayslip } from '../lib/payslip.js';
 import { business, monthDays, payFor, shiftFor } from '../lib/service.js';
 import { isoDate } from '../lib/validate.js';
@@ -29,10 +29,27 @@ async function shiftDay(b: Awaited<ReturnType<typeof business>>, userId: string)
   return { shift, split, now, date: workDate(todayIst(), now, split) };
 }
 
+/**
+ * A day-shift person still at work after midnight: yesterday has an In and no Out, nothing is punched today yet, and
+ * it is before 05:00 and before their shift. Then the phone offers "Punch out for yesterday". Null otherwise.
+ */
+async function openYesterday(userId: string, shift: { start: string; minutes: number }, now: string, date: string) {
+  if (!lateOutOpen(now, shift)) return null;
+  const yesterday = addDays(date, -1);
+  const punches = await prisma.punch.findMany({ where: { userId, date: { in: [yesterday, date] } } });
+  if (punches.some((p) => p.date === date)) return null;
+  const timeIn = punches.find((p) => p.kind === 'In')?.time;
+  if (!timeIn || punches.some((p) => p.kind === 'Out')) return null;
+  // On the 1st, yesterday's month may already be paid: a saved payslip's days don't change.
+  if (await prisma.payslip.findFirst({ where: { userId, month: yesterday.slice(0, 7), status: 'Released' } })) return null;
+  return { date: yesterday, timeIn };
+}
+
 staff.get('/today', async (req, res) => {
   const b = await business(req.user!.businessId);
   const { shift, date, now } = await shiftDay(b, req.user!.id);
   const punches = await prisma.punch.findMany({ where: { userId: req.user!.id, date } });
+  const lateOut = await openYesterday(req.user!.id, shift, now, date);
   const mark = await prisma.dayMark.findUnique({ where: { userId_date: { userId: req.user!.id, date } } });
   const done = Object.fromEntries(punches.map((p) => [p.kind, { time: p.time, distance: p.distanceMeters, fixedByOwner: Boolean(p.editedByUserId) }]));
   const next = ORDER.find((k) => !done[k]) ?? null;
@@ -43,15 +60,28 @@ staff.get('/today', async (req, res) => {
   res.json({ date, today: todayIst(), now, shiftStart: shift.start, shiftName: shift.id ? shift.name : null, shiftEnd: clockAfter(shift.start, shift.minutes), night: isOvernight(shift), graceMinutes: b.graceMinutes, radiusMeters: b.radiusMeters,
     // Half-day leave still leaves half a day to work, so punching stays open.
     hasLocation: b.latitude != null, punches: done, next: (mark?.status === 'Leave' && !mark.half) || mark?.status === 'Off' ? null : next, mark: mark?.status ?? null, markHalf: Boolean(mark?.half), businessName: b.name,
-    holiday, nextHoliday: coming.find((h) => h.date > date) ?? null });
+    holiday, nextHoliday: coming.find((h) => h.date > date) ?? null,
+    // Yesterday's day still open (day shift, after midnight): { date, timeIn }, or null.
+    lateOut });
 });
 
 staff.post('/punch', async (req, res) => {
-  const body = z.object({ kind: z.enum(ORDER), latitude: z.number(), longitude: z.number(), accuracy: z.number().nonnegative(), lateReason: z.string().trim().max(120).optional() }).safeParse(req.body);
+  const body = z.object({ kind: z.enum(ORDER), latitude: z.number(), longitude: z.number(), accuracy: z.number().nonnegative(), lateReason: z.string().trim().max(120).optional(),
+    forYesterday: z.boolean().optional() }).safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: msg('noLocation') });
   const b = await business(req.user!.businessId);
   if (b.latitude == null || b.longitude == null) return res.status(409).json({ error: msg('noShopLocation') });
   const { shift, split, date, now: time } = await shiftDay(b, req.user!.id);
+  // Stayed past midnight on a day shift: this Out closes yesterday (only Out, only while yesterday is still open).
+  if (body.data.forYesterday) {
+    const open = body.data.kind === 'Out' ? await openYesterday(req.user!.id, shift, time, date) : null;
+    if (!open) return res.status(409).json({ error: msg('lateOutClosed') });
+    const place = checkPlace(body.data, { latitude: b.latitude, longitude: b.longitude }, b.radiusMeters);
+    if (place.result === 'too-rough') return res.status(422).json({ error: msg('tooRough'), distance: place.distance });
+    if (place.result === 'outside') return res.status(422).json({ error: msg('outside', { distance: place.distance, radius: b.radiusMeters }), distance: place.distance });
+    await prisma.punch.create({ data: { businessId: b.id, userId: req.user!.id, date: open.date, kind: 'Out', time, distanceMeters: place.distance, accuracyMeters: Math.round(body.data.accuracy) } });
+    return res.status(201).json({ ok: true, time, distance: place.distance, late: false, date: open.date });
+  }
   const have = await prisma.punch.findMany({ where: { userId: req.user!.id, date } });
   const expected = ORDER.find((k) => !have.some((p) => p.kind === k));
   if (body.data.kind !== expected) return res.status(409).json({ error: msg('stepDone') });

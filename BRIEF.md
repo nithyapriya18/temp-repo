@@ -160,6 +160,10 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   for 8 hours ("22:00–06:00 next day"). A punch in the early hours goes on the date the shift began, so Out at 06:00
   closes last night's shift; In at 00:30 is late. Hours, overtime and hourly pay count across midnight; the owner's
   punch fix accepts In 22:00, Out 06:00. Punch shows "ends 06:00 next day" and "Night shift from <day>". 321 tests.
+- 4 Dec (night build, round 30): staying past midnight on a day shift. Someone who came in at 09:35 and is still at
+  work at 01:30 sees "Still at work from Tuesday?" on Punch and taps "Punch out for Tuesday" (until 05:00, from the
+  shop). The Out goes on Tuesday, hours and overtime count round midnight, and the owner can fix such a day
+  (In 09:00, Out 01:30). Before, that tap became the next day's In. 331 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

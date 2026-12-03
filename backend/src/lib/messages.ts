@@ -11,6 +11,7 @@ export const MESSAGES = {
   noLocation: 'Your phone didn’t share a location. Allow location for this site and try again.',
   noShopLocation: 'The owner hasn’t set the shop location yet. Ask them to open Settings and set it.',
   stepDone: 'That step is already done. Pull down to refresh.',
+  lateOutClosed: 'Yesterday can’t be closed from the phone now. Ask the owner to add your Out time.',
   tooRough: 'Your phone’s location is too rough right now. Step near a window or outside, wait a few seconds and tap again.',
   outside: 'You’re {distance} m from the shop. You can punch within {radius} m.',
   lateNeedReason: 'You’re late today. Pick or type a reason so the owner knows.',

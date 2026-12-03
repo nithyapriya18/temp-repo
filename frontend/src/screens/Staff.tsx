@@ -9,7 +9,9 @@ import { StaffLeaves } from './Leaves';
 
 interface Today { date: string; today?: string; night?: boolean; now: string; shiftStart: string; shiftName?: string | null; shiftEnd?: string; graceMinutes: number; radiusMeters: number; hasLocation: boolean; businessName: string;
   punches: Record<string, { time: string; distance: number | null; fixedByOwner?: boolean }>; next: 'In' | 'LunchOut' | 'LunchIn' | 'Out' | null; mark: string | null; markHalf?: boolean;
-  holiday: string | null; nextHoliday: { date: string; name: string } | null }
+  holiday: string | null; nextHoliday: { date: string; name: string } | null;
+  /** Day shift, after midnight, yesterday has an In and no Out: the Out can still go on yesterday. */
+  lateOut?: { date: string; timeIn: string } | null }
 
 /** Each punch step's timeline title and button, as dictionary keys (the same words in every language). */
 const STEP: Record<string, { title: Key; button: Key }> = {
@@ -35,12 +37,12 @@ export function StaffHome({ me }: { me: Me }) {
   const load = useCallback(() => api<Today>('/me/today').then(setT).catch((e) => setError(e.message)), []);
   useEffect(() => { load(); const i = setInterval(() => setClock(new Date()), 20_000); return () => clearInterval(i); }, [load]);
 
-  const punch = async (lateReason?: string) => {
-    if (!t?.next) return;
+  const punch = async (lateReason?: string, forYesterday = false) => {
+    if (!t?.next && !forYesterday) return;
     setBusy(true); setError('');
     try {
       const pos = await readLocation(tr.lang);
-      await api('/me/punch', { kind: t.next, ...pos, lateReason });
+      await api('/me/punch', forYesterday ? { kind: 'Out', ...pos, forYesterday } : { kind: t!.next, ...pos, lateReason });
       setAskReason(false); setReason('');
       await load();
     } catch (e) {
@@ -72,6 +74,13 @@ export function StaffHome({ me }: { me: Me }) {
     <div className="punch-wrap">
       <div className="meta">{tr('hello', { name: first })}</div>
       <div className="clock">{now}</div>
+      {t.lateOut && (
+        <div className="card stack" role="region" aria-label={tr('lateOutTitle', { day: dayNameIn(tr.lang, t.lateOut.date) })} style={{ textAlign: 'left', width: '100%' }}>
+          <b>{tr('lateOutTitle', { day: dayNameIn(tr.lang, t.lateOut.date) })}</b>
+          <p className="meta" style={{ margin: 0 }}>{tr('lateOutBody', { time: short(t.lateOut.timeIn), day: dayNameIn(tr.lang, t.lateOut.date) })}</p>
+          <button className="btn" disabled={busy || !t.hasLocation} onClick={() => punch(undefined, true)}>{busy ? tr('checking') : tr('lateOutButton', { day: dayNameIn(tr.lang, t.lateOut.date) })}</button>
+        </div>
+      )}
       <div className="meta" style={{ fontSize: 15 }}>{offToday ? tr(t.mark === 'Leave' ? 'onLeaveToday' : 'offToday') : inTime ? tr('inSince', { time: short(inTime) }) : t.holiday ? tr('holidayWorking', { name: t.holiday }) : lateLine}</div>
       {!offToday && (
         <div className="ring">

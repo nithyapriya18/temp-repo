@@ -75,6 +75,25 @@ export const shiftClock = (hhmm: string, split: number | null) => {
 export const workDate = (today: string, now: string, split: number | null) =>
   split != null && toMinutes(now) < split ? addDays(today, -1) : today;
 
+// ---- Staying past midnight on a day shift ----
+// A day-shift person who works late (a wedding order, stock-taking) can tap Out after midnight. That Out belongs to
+// the day they came in, not to the new date. It is allowed until 05:00 and before their own shift starts.
+
+/** On a day shift, an Out for the day before can be punched until this clock minute (05:00). */
+export const LATE_OUT_UNTIL = 5 * 60;
+
+/** A day shift's Out that reads earlier than its In and is before 05:00: the person stayed past midnight. */
+export const outPastMidnight = (timeIn?: string | null, timeOut?: string | null) =>
+  Boolean(timeIn && timeOut && toMinutes(timeOut) < toMinutes(timeIn) && toMinutes(timeOut) < LATE_OUT_UNTIL);
+
+/** Right now a day-shift person may still punch Out for yesterday: before 05:00 and before their shift starts. */
+export const lateOutOpen = (now: string, shift: { start: string; minutes: number }) =>
+  !isOvernight(shift) && toMinutes(now) < Math.min(LATE_OUT_UNTIL, toMinutes(shift.start));
+
+/** The day's hours run past midnight: a night shift, or a day shift whose Out came after midnight. */
+export const crossesMidnight = (split: number | null, timeIn?: string | null, timeOut?: string | null) =>
+  split != null || outPastMidnight(timeIn, timeOut);
+
 /** Why a shift can't be saved, or null. Same length rules as the main shift. It may run past midnight (a night shift). */
 export function shiftProblem(s: { name: string; start: string; minutes: number }): string | null {
   const name = s.name.trim();
@@ -448,6 +467,7 @@ const PUNCH_WORDS: Record<PunchKind, string> = { In: 'In', LunchOut: 'Lunch out'
 /**
  * Why a corrected day can't be saved, or null. Times must run In → Lunch out → Back from lunch → Out, and can't be in
  * the future. On a night shift (pass its `nightSplit`), times after midnight are the next morning: In 22:00, Out 06:00.
+ * On a day shift, an Out before 05:00 that reads earlier than In is the next morning too: In 09:00, Out 01:30.
  */
 export function punchTimesProblem(times: PunchTimes, ctx: { date: string; today: string; now: string; joiningDate?: string | null; nightSplit?: number | null }): string | null {
   if (ctx.date > ctx.today) return 'Punch times can only be fixed for today or earlier.';
@@ -457,8 +477,10 @@ export function punchTimesProblem(times: PunchTimes, ctx: { date: string; today:
   if (set.length && !times.In) return 'Add the In time first. Lunch and Out come after it.';
   if (times.LunchIn && !times.LunchOut) return 'Add the Lunch out time too, or clear Back from lunch.';
   const split = ctx.nightSplit ?? null;
-  const at = (k: PunchKind) => shiftClock(times[k]!, split);
-  const nextDay = (k: PunchKind) => (split != null && at(k) >= DAY_MINUTES ? ' next morning' : '');
+  // A day shift's Out before 05:00 and earlier than In is the next morning (stayed past midnight).
+  const lateOut = split == null && outPastMidnight(times.In, times.Out);
+  const at = (k: PunchKind) => (k === 'Out' && lateOut ? minutesOf(times.Out!) + DAY_MINUTES : shiftClock(times[k]!, split));
+  const nextDay = (k: PunchKind) => (at(k) >= DAY_MINUTES ? ' next morning' : '');
   for (let i = 1; i < set.length; i++) {
     if (at(set[i]) <= at(set[i - 1])) return `${PUNCH_WORDS[set[i]]} (${times[set[i]]}${nextDay(set[i])}) has to be after ${PUNCH_WORDS[set[i - 1]]} (${times[set[i - 1]]}${nextDay(set[i - 1])}).`;
   }
