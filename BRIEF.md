@@ -125,6 +125,11 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   opens its lines (pay, overtime, each allowance, unpaid days, PT, PF, ESI, advance, claims), then Earned, Taken off,
   Bills paid back and Net pay, what the business pays on top (employer PF/ESI), and the PDF. The PDF and the phone
   use the same lines (`lib/breakdown.ts`), so they always match. 269 tests.
+- 4 Dec (night build, round 22): demo shop is now the brief's size: 12 staff (staff logins 9000000002 to 9000000013;
+  Deepa Hegde, billing; Suresh Babu, security, joined on the 10th of last month so his first salary is part of a month)
+  and two months of history. The month before last is saved the way the owner's "Save payslips" saves it (same code,
+  `releasePayslips()`), so every staff member has a payslip to open on My pay → Details; Arjun's small advance was repaid
+  on it and Imran's auto fare paid back. Last month is left open to try marks, fixes and saving. 274 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

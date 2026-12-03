@@ -1,11 +1,11 @@
 // Database-backed views: the day board, a month grid, salaries. All rules live in rules.ts.
 import type { Business, Payslip, User } from '@prisma/client';
-import { prisma } from './db.js';
+import { audit, prisma } from './db.js';
 import { activeAdvancesByUser } from './advances.js';
 import { claimsForMonth } from './claims.js';
 import { holidayMap } from './holidays.js';
 import { defaultType, ensureLeaveTypes, leaveUsed } from './leaves.js';
-import { addMinutes, advanceDeductions, allowanceList, asPayType, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, isDayOff, leaveLeft, paidMinutes, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
+import { addMinutes, advanceDeductions, allowanceList, asPayType, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, hoursText, isDayOff, leaveLeft, paidMinutes, payText, rupees, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
 
 export async function business(id: string) {
   return prisma.business.findUniqueOrThrow({ where: { id } });
@@ -166,4 +166,43 @@ export async function registerRows(b: Business, month: string): Promise<SalaryRo
   const rows = await salaries(b, month);
   const others = await prisma.payslip.findMany({ where: { businessId: b.id, month, status: 'Released', userId: { notIn: rows.map((r) => r.userId) } }, include: { user: true } });
   return [...rows, ...others.map((s) => slipRow(s.user, s))].sort((a, z) => a.name.localeCompare(z.name));
+}
+
+/** A claim changed while the salary was being worked out; the payslip for `name` was not saved. */
+export class ClaimsChanged extends Error {
+  constructor(readonly name: string, readonly released: number) { super(`${name}’s expense claims changed just now. Check the figures and save again.`); }
+}
+
+/**
+ * Saves (releases) the payslips of `userIds` for a finished month, exactly as the Salaries screen shows them.
+ * Each payslip, the advance repayments it takes and the claims it pays back are saved together, or not at all;
+ * an advance fully paid back closes itself. Already-saved people are skipped. Used by the owner's "Save payslips"
+ * and by the demo shop, so the demo's saved months are made the same way a real owner makes them.
+ */
+export async function releasePayslips(b: Business, month: string, userIds: string[], byUserId: string): Promise<number> {
+  const rows = (await salaries(b, month)).filter((r) => userIds.includes(r.userId) && !r.released);
+  let done = 0;
+  for (const r of rows) {
+    const data = { grossMinor: r.grossMinor, workingDays: r.workingDays, paidDays: r.paidDays, unpaidDays: r.unpaidDays, unpaidDeductionMinor: r.unpaidDeductionMinor,
+      overtimeMinutes: r.overtimeMinutes, overtimeMinor: r.overtimeMinor, allowanceMinor: r.allowanceMinor, allowanceLines: r.allowanceLines, professionalTaxMinor: r.professionalTaxMinor,
+      payType: r.payType, payRateMinor: r.payRateMinor, workedMinutes: r.workedMinutes,
+      pfMinor: r.pfMinor, esiMinor: r.esiMinor, pfEmployerMinor: r.pfEmployerMinor, esiEmployerMinor: r.esiEmployerMinor,
+      advanceDeductionMinor: r.advanceDeductionMinor, reimbursementMinor: r.reimbursementMinor, netMinor: r.netMinor, status: 'Released', releasedAt: new Date() };
+    await prisma.$transaction(async (tx) => {
+      const slip = await tx.payslip.upsert({ where: { userId_month: { userId: r.userId, month } }, create: { ...data, businessId: b.id, userId: r.userId, month }, update: data });
+      for (const line of r.advanceLines) {
+        await tx.advanceRepayment.create({ data: { advanceId: line.advanceId, payslipId: slip.id, month, amountMinor: line.amountMinor } });
+        const a = await tx.advance.findUniqueOrThrow({ where: { id: line.advanceId }, include: { repayments: true } });
+        if (a.repayments.reduce((s, x) => s + x.amountMinor, 0) >= a.amountMinor) await tx.advance.update({ where: { id: a.id }, data: { status: 'Repaid' } });
+      }
+      if (r.claimLines.length) {
+        const paid = await tx.expenseClaim.updateMany({ where: { id: { in: r.claimLines.map((c) => c.claimId) }, status: 'Approved', payMonth: month }, data: { status: 'Paid', payslipId: slip.id } });
+        // A claim changed while the salary was being worked out: stop rather than save a payslip with the wrong total.
+        if (paid.count !== r.claimLines.length) throw new ClaimsChanged(r.name, done);
+      }
+    });
+    done++;
+    await audit(b.id, byUserId, 'payslip.release', `${r.name} ${month} ${rupees(r.netMinor)}${r.payType === 'Hourly' ? ` (${hoursText(r.workedMinutes)} at ${payText(r.payRateMinor, r.payType)})` : r.payType === 'Daily' ? ` (${r.paidDays} days at ${payText(r.payRateMinor, r.payType)})` : ''}${r.advanceDeductionMinor ? ` (advance ${rupees(r.advanceDeductionMinor)})` : ''}${r.reimbursementMinor ? ` (claims ${rupees(r.reimbursementMinor)})` : ''}${r.allowanceMinor ? ` (allowances ${rupees(r.allowanceMinor)})` : ''}${r.pfMinor ? ` (PF ${rupees(r.pfMinor)})` : ''}${r.esiMinor ? ` (ESI ${rupees(r.esiMinor)})` : ''}${r.overtimeMinutes ? ` (overtime ${hoursText(r.overtimeMinutes)}${r.overtimeMinor ? ` ${rupees(r.overtimeMinor)}` : ''})` : ''}`);
+  }
+  return done;
 }

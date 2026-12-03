@@ -4,6 +4,7 @@ import { hashPassword } from '../src/lib/auth.js';
 import { syncInvoices } from '../src/lib/billing.js';
 import { prisma } from '../src/lib/db.js';
 import { ensureLeaveTypes, writeLeaveMarks } from '../src/lib/leaves.js';
+import { releasePayslips } from '../src/lib/service.js';
 import { addDays, addMinutes, datesOfMonth, leaveWorkingDays, nextMonth, todayIst, weekday } from '../src/lib/rules.js';
 
 if (!/127\.0\.0\.1|localhost/.test(process.env.DATABASE_URL ?? '')) throw new Error('Demo data is for the local database only.');
@@ -13,22 +14,28 @@ const pw = await hashPassword('demo-pass-123');
 await prisma.user.create({ data: { businessId: b.id, role: 'Owner', name: 'Demo Owner', mobile: '9000000001', passwordHash: pw } });
 const people = [['Sunita Rao', 'Cashier', 18000], ['Ravi Kumar', 'Sales', 14000], ['Imran Shaikh', 'Sales', 14000], ['Priya Nair', 'Accounts', 26000], ['Arjun Gowda', 'Stock room', 12000], ['Meena Pillai', 'Sales', 14000], ['Kiran Desai', 'Delivery', 11000], ['Faisal Khan', 'Tailor', 16000],
   // Pay types: Lakshmi is paid by the day (₹650 for each day worked), Rohan by the hour (₹110, from his punches).
-  ['Lakshmi Devi', 'Helper', 650, 'Daily'], ['Rohan Shetty', 'Packing', 110, 'Hourly']] as const;
+  ['Lakshmi Devi', 'Helper', 650, 'Daily'], ['Rohan Shetty', 'Packing', 110, 'Hourly'],
+  // Deepa does the billing counter; Suresh (security) joined on the 10th of last month, so his first salary is part of a month.
+  ['Deepa Hegde', 'Billing', 15000], ['Suresh Babu', 'Security', 13000]] as const;
 const today = todayIst();
 const prev = new Date(); prev.setUTCDate(1); prev.setUTCMonth(prev.getUTCMonth() - 1);
+// Two months of history: the month before last (payslips saved at the end, so My pay has payslips to open) and last
+// month (left open, so the owner can try marks, fixes and "Save payslips" herself), plus this month so far.
+const prev2Month = nextMonth(prev.toISOString().slice(0, 7), -1);
+const joined = (name: string) => (name === 'Suresh Babu' ? `${prev.toISOString().slice(0, 7)}-10` : '2026-01-01');
 // Holidays: one last month (the shop was shut, nobody punched) and one coming up soon.
 const prevHoliday = datesOfMonth(prev.toISOString().slice(0, 7)).filter((d) => weekday(d) !== 0)[3];
 const nextHoliday = leaveWorkingDays(addDays(today, 3), addDays(today, 10), 0)[0];
 await prisma.holiday.createMany({ data: [{ businessId: b.id, date: prevHoliday, name: 'Shop anniversary (demo)' }, { businessId: b.id, date: nextHoliday, name: 'Festival (demo)' }] });
-const dates = [...datesOfMonth(prev.toISOString().slice(0, 7)), ...datesOfMonth(today.slice(0, 7))].filter((d) => d < today && weekday(d) !== 0 && d !== prevHoliday);
+const dates = [...datesOfMonth(prev2Month), ...datesOfMonth(prev.toISOString().slice(0, 7)), ...datesOfMonth(today.slice(0, 7))].filter((d) => d < today && weekday(d) !== 0 && d !== prevHoliday);
 let n = 2;
 // Shifts: Imran works the Evening shift (12:00 for 9 hours, till 21:00), so his day runs 2½ hours later than the main 09:30 shift.
 const eveningShift = await prisma.shift.create({ data: { businessId: b.id, name: 'Evening', start: '12:00', minutes: 540 } });
 for (const [name, designation, salary, payType = 'Monthly'] of people) {
   const shiftId = name === 'Imran Shaikh' ? eveningShift.id : null;
   const later = shiftId ? 150 : 0;
-  const u = await prisma.user.create({ data: { businessId: b.id, name, designation, mobile: `90000000${String(n++).padStart(2, '0')}`, passwordHash: pw, monthlySalaryMinor: salary * 100, payType, joiningDate: '2026-01-01', shiftId } });
-  for (const date of dates) {
+  const u = await prisma.user.create({ data: { businessId: b.id, name, designation, mobile: `90000000${String(n++).padStart(2, '0')}`, passwordHash: pw, monthlySalaryMinor: salary * 100, payType, joiningDate: joined(name), shiftId } });
+  for (const date of dates.filter((d) => d >= joined(name))) {
     const r = (date.charCodeAt(9) * 7 + name.length * 13) % 29;
     if (r === 0) continue; // absent
     if (r === 1) { await prisma.dayMark.create({ data: { businessId: b.id, userId: u.id, date, status: 'Leave', byUserId: u.id } }); continue; }
@@ -108,13 +115,22 @@ await claim('Arjun Gowda', { spentOn: addDays(today, -2), category: 'Travel', ru
 await claim('Sunita Rao', { spentOn: prevWork[5], category: 'Phone', rupees: 299, note: 'Shop phone recharge', status: 'Paid', paidInCash: true });
 await claim('Ravi Kumar', { spentOn: prevWork[12], category: 'Food', rupees: 350, note: 'Lunch with a customer', status: 'Rejected', decisionNote: 'Lunch isn’t covered. Ask me first next time.' });
 
+// The month before last is closed: Arjun's small advance (₹2,000, all in one go) and Imran's auto fare are on it.
+const prev2Work = datesOfMonth(prev2Month).filter((d) => weekday(d) !== 0);
+await prisma.advance.create({ data: { businessId: b.id, userId: arjun.id, amountMinor: 200_000, monthlyRepayMinor: 200_000, startMonth: prev2Month, reason: 'Gas cylinder and rent top-up',
+  status: 'Active', requestedBy: 'Staff', givenOn: prev2Work[2], decidedByUserId: owner.id } });
+await claim('Imran Shaikh', { spentOn: prev2Work[8], category: 'Travel', rupees: 220, note: 'Auto to the wholesale market for fabric rolls', status: 'Approved', payMonth: prev2Month });
+// Saved the same way the owner's "Save payslips" does it: the repayment closes Arjun's advance, Imran's claim is Paid.
+const staffIds = (await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff' }, select: { id: true } })).map((u) => u.id);
+await releasePayslips(await prisma.business.findUniqueOrThrow({ where: { id: b.id } }), prev2Month, staffIds, owner.id);
+
 // Billing: the shop "signed up" at the start of the month before last (its free month), so last month has a
 // Roll Call invoice waiting to be marked as paid.
 const signup = new Date(`${nextMonth(prevMonth, -1)}-01T06:00:00Z`);
 const billed = await prisma.business.update({ where: { id: b.id }, data: { createdAt: signup, billingAddress: '14 Market Road, Jayanagar, Bengaluru 560041' } });
 await syncInvoices(billed);
 
-console.log('Demo shop ready. Owner: 9000000001 / demo-pass-123. Staff: 9000000002 to 9000000011, same password.');
+console.log('Demo shop ready. Owner: 9000000001 / demo-pass-123. Staff: 9000000002 to 9000000013, same password.');
 await prisma.$disconnect();
 
 /** A plain drawn "receipt" (white paper, grey text lines, a darker total line) as a small PNG, so the demo has a bill photo. */

@@ -14,7 +14,7 @@ import { holidayMap, savedMonths } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveView, overBalance, writeLeaveMarks } from '../lib/leaves.js';
 import { addMinutes, allowanceList, asPayType, PAY_TYPES, payText, type PayType, hoursText, MAX_ALLOWANCES, type Allowance, leaveRangeProblem, MAIN_SHIFT_NAME, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, shiftHoursText, shiftProblem, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendRegister } from '../lib/register.js';
-import { business, dayBoard, listShifts, monthDays, registerRows, salaries } from '../lib/service.js';
+import { business, ClaimsChanged, dayBoard, listShifts, monthDays, registerRows, releasePayslips, salaries } from '../lib/service.js';
 import { isoDate, isoMonth } from '../lib/validate.js';
 
 export const owner = Router();
@@ -320,39 +320,13 @@ owner.post('/salaries/release', async (req, res) => {
   if (!body.success) return res.status(400).json({ error: 'Pick whose payslips to save.' });
   if (body.data.month >= todayIst().slice(0, 7)) return res.status(409).json({ error: 'Payslips can be saved once the month is over.' });
   const b = await business(req.user!.businessId);
-  const rows = (await salaries(b, body.data.month)).filter((r) => body.data.userIds.includes(r.userId) && !r.released);
-  const month = body.data.month;
-  let done = 0;
-  for (const r of rows) {
-    const data = { grossMinor: r.grossMinor, workingDays: r.workingDays, paidDays: r.paidDays, unpaidDays: r.unpaidDays, unpaidDeductionMinor: r.unpaidDeductionMinor,
-      overtimeMinutes: r.overtimeMinutes, overtimeMinor: r.overtimeMinor, allowanceMinor: r.allowanceMinor, allowanceLines: r.allowanceLines, professionalTaxMinor: r.professionalTaxMinor,
-      payType: r.payType, payRateMinor: r.payRateMinor, workedMinutes: r.workedMinutes,
-      pfMinor: r.pfMinor, esiMinor: r.esiMinor, pfEmployerMinor: r.pfEmployerMinor, esiEmployerMinor: r.esiEmployerMinor,
-      advanceDeductionMinor: r.advanceDeductionMinor, reimbursementMinor: r.reimbursementMinor, netMinor: r.netMinor, status: 'Released', releasedAt: new Date() };
-    // The payslip, the advance repayments it takes and the claims it pays back are saved together, or not at all.
-    try { await prisma.$transaction(async (tx) => {
-      const slip = await tx.payslip.upsert({ where: { userId_month: { userId: r.userId, month } }, create: { ...data, businessId: b.id, userId: r.userId, month }, update: data });
-      for (const line of r.advanceLines) {
-        await tx.advanceRepayment.create({ data: { advanceId: line.advanceId, payslipId: slip.id, month, amountMinor: line.amountMinor } });
-        const a = await tx.advance.findUniqueOrThrow({ where: { id: line.advanceId }, include: { repayments: true } });
-        if (a.repayments.reduce((s, x) => s + x.amountMinor, 0) >= a.amountMinor) await tx.advance.update({ where: { id: a.id }, data: { status: 'Repaid' } });
-      }
-      if (r.claimLines.length) {
-        const paid = await tx.expenseClaim.updateMany({ where: { id: { in: r.claimLines.map((c) => c.claimId) }, status: 'Approved', payMonth: month }, data: { status: 'Paid', payslipId: slip.id } });
-        // A claim changed while the salary was being worked out: stop rather than save a payslip with the wrong total.
-        if (paid.count !== r.claimLines.length) throw new ClaimsChanged();
-      }
-    }); } catch (e) {
-      if (e instanceof ClaimsChanged) return res.status(409).json({ error: `${r.name}’s expense claims changed just now. Check the figures and save again.`, released: done });
-      throw e;
-    }
-    done++;
-    await audit(b.id, req.user!.id, 'payslip.release', `${r.name} ${month} ${rupees(r.netMinor)}${r.payType === 'Hourly' ? ` (${hoursText(r.workedMinutes)} at ${payText(r.payRateMinor, r.payType)})` : r.payType === 'Daily' ? ` (${r.paidDays} days at ${payText(r.payRateMinor, r.payType)})` : ''}${r.advanceDeductionMinor ? ` (advance ${rupees(r.advanceDeductionMinor)})` : ''}${r.reimbursementMinor ? ` (claims ${rupees(r.reimbursementMinor)})` : ''}${r.allowanceMinor ? ` (allowances ${rupees(r.allowanceMinor)})` : ''}${r.pfMinor ? ` (PF ${rupees(r.pfMinor)})` : ''}${r.esiMinor ? ` (ESI ${rupees(r.esiMinor)})` : ''}${r.overtimeMinutes ? ` (overtime ${hoursText(r.overtimeMinutes)}${r.overtimeMinor ? ` ${rupees(r.overtimeMinor)}` : ''})` : ''}`);
+  try {
+    res.json({ ok: true, released: await releasePayslips(b, body.data.month, body.data.userIds, req.user!.id) });
+  } catch (e) {
+    if (e instanceof ClaimsChanged) return res.status(409).json({ error: e.message, released: e.released });
+    throw e;
   }
-  res.json({ ok: true, released: done });
 });
-
-class ClaimsChanged extends Error {}
 
 // ---- Expense claims ----
 owner.get('/claims', async (req, res) => {
