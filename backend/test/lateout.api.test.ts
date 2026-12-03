@@ -67,6 +67,8 @@ describe('staying past midnight on a day shift, end to end', () => {
   const FAR = { latitude: 13.0, longitude: 77.6, accuracy: 10 };
   type Today = { date: string; next: string | null; lateOut: { date: string; timeIn: string } | null };
   type Err = { error: string; code?: string };
+  type StillIn = { id: string; date: string; timeIn: string; onLunch: boolean; shiftOver: boolean; punches: Record<string, string>; shift: { name: string; end: string; night: boolean } };
+  type Board = { date: string; stillIn: StillIn[] };
 
   it('setup: a shop on the 09:30 main shift with two staff', async () => {
     // Only Date is faked: timers and sockets run as normal, and the clock keeps ticking from the pinned time.
@@ -94,6 +96,16 @@ describe('staying past midnight on a day shift, end to end', () => {
     expect((await call<Today>(meena, '/me/today')).data.lateOut).toBeNull();
   });
 
+  it('the owner’s Today at 01:30 lists Ravi as still in from Tuesday, with Tuesday’s row to fix', async () => {
+    const t = await call<Board>(owner, '/owner/today');
+    expect(t.data.date).toBe('2026-11-11');
+    expect(t.data.stillIn).toHaveLength(1);
+    expect(t.data.stillIn[0]).toMatchObject({ id: raviId, date: '2026-11-10', timeIn: '09:35', onLunch: false, shiftOver: false, shift: { night: false } });
+    expect(t.data.stillIn[0].punches).toEqual({ In: '09:35' });
+    // Looking back at another day's board gives no "still in" list.
+    expect((await call<Board>(owner, '/owner/today?date=2026-11-10')).data.stillIn).toEqual([]);
+  });
+
   it('only an Out, only from the shop; it goes on Tuesday, and only once', async () => {
     const wrongKind = await call<Err>(ravi, '/me/punch', { kind: 'In', ...SHOP, forYesterday: true });
     expect(wrongKind).toMatchObject({ status: 409, data: { code: 'lateOutClosed' } });
@@ -110,6 +122,8 @@ describe('staying past midnight on a day shift, end to end', () => {
     expect(saved[1].time).toMatch(/^01:3\d$/);
     expect((await call<Today>(ravi, '/me/today')).data).toMatchObject({ date: '2026-11-11', next: 'In', lateOut: null });
     expect((await call<Err>(ravi, '/me/punch', { kind: 'Out', ...SHOP, forYesterday: true })).status).toBe(409);
+    // Once he has punched out, the owner's board no longer lists him.
+    expect((await call<Board>(owner, '/owner/today')).data.stillIn).toEqual([]);
   });
 
   it('the owner’s month shows Tuesday Present with the hours past midnight as overtime', async () => {
@@ -142,5 +156,37 @@ describe('staying past midnight on a day shift, end to end', () => {
     at('2026-11-12', '04:40');
     await prisma.punch.create({ data: { businessId: (await prisma.user.findUniqueOrThrow({ where: { id: raviId } })).businessId, userId: raviId, date: '2026-11-12', kind: 'In', time: '04:35', distanceMeters: 5 } });
     expect((await call<Today>(ravi, '/me/today')).data.lateOut).toBeNull();
+    // The owner's board agrees: today has begun for Ravi, so he isn't "still in" from yesterday.
+    expect((await call<Board>(owner, '/owner/today')).data.stillIn).toEqual([]);
+  });
+
+  it('a night watchman shows as on shift at 03:00, and as "no Out" after his shift ends; gone at 14:00', async () => {
+    const night = await call<{ id: string }>(owner, '/owner/shifts', { name: 'Night', start: '22:00', minutes: 480 });
+    expect(night.status).toBe(201);
+    const meenaId = (await prisma.user.findFirstOrThrow({ where: { mobile: '9655555553' } })).id;
+    expect((await call(owner, `/owner/staff/${meenaId}`, { shiftId: night.data.id }, 'PATCH')).status).toBe(200);
+    at('2026-11-13', '22:05');
+    expect((await call(meena, '/me/punch', { kind: 'In', ...SHOP })).status).toBe(201);
+    at('2026-11-14', '03:00');
+    expect((await call(meena, '/me/punch', { kind: 'LunchOut', ...SHOP })).status).toBe(201);
+    let t = await call<Board>(owner, '/owner/today');
+    expect(t.data.date).toBe('2026-11-14');
+    expect(t.data.stillIn).toHaveLength(1);
+    expect(t.data.stillIn[0]).toMatchObject({ id: meenaId, date: '2026-11-13', timeIn: '22:05', onLunch: true, shiftOver: false, shift: { name: 'Night', end: '06:00', night: true } });
+    // 07:00: the shift ended at 06:00 and she never punched out (or came back from lunch).
+    at('2026-11-14', '07:00');
+    t = await call<Board>(owner, '/owner/today');
+    expect(t.data.stillIn[0]).toMatchObject({ id: meenaId, shiftOver: true });
+    // The owner fixes the Out on Friday's row; she drops off the list.
+    const fix = await call(owner, '/owner/punches', { userId: meenaId, date: '2026-11-13', times: { In: '22:05', LunchOut: '03:00', LunchIn: '03:30', Out: '06:00' }, reason: 'forgot to punch out' }, 'PUT');
+    expect(fix.status).toBe(200);
+    expect((await call<Board>(owner, '/owner/today')).data.stillIn).toEqual([]);
+    // Another night with no Out: listed until 14:00 (the halfway point to the next start), not after.
+    at('2026-11-14', '22:00');
+    expect((await call(meena, '/me/punch', { kind: 'In', ...SHOP })).status).toBe(201);
+    at('2026-11-15', '13:55');
+    expect((await call<Board>(owner, '/owner/today')).data.stillIn.map((p) => p.id)).toEqual([meenaId]);
+    at('2026-11-15', '14:05');
+    expect((await call<Board>(owner, '/owner/today')).data.stillIn).toEqual([]);
   });
 });

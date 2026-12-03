@@ -81,6 +81,28 @@ describe('demo shop', () => {
     expect(grid.data.people).toHaveLength(12);
   });
 
+  it('Suresh is the night watchman: Night 22:00–06:00, his nights on one date, and yesterday left open', async () => {
+    const owner = await login('9000000001');
+    const shifts = await call(owner, '/owner/shifts');
+    expect(shifts.data.shifts.map((s: any) => [s.name, s.hours])).toEqual([['Evening', '12:00–21:00'], ['Night', '22:00–06:00 next day']]);
+    const suresh = await prisma.user.findFirstOrThrow({ where: { name: 'Suresh Babu' }, include: { shift: true } });
+    expect(suresh.shift?.name).toBe('Night');
+    const punches = await prisma.punch.findMany({ where: { userId: suresh.id }, orderBy: [{ date: 'asc' }, { kind: 'asc' }] });
+    const yesterday = rules.addDays(rules.todayIst(), -1);
+    const earlier = punches.filter((p) => p.date < yesterday);
+    expect(earlier.filter((p) => p.kind === 'In').every((p) => p.time >= '21:45' && p.time <= '22:40')).toBe(true);
+    expect(earlier.filter((p) => p.kind === 'Out').every((p) => p.time >= '06:05' && p.time <= '06:14')).toBe(true);
+    // Last month's register: his nights count as worked days with no overtime (8h to 8h 29m on an 8-hour shift).
+    const { prevMonth } = months();
+    const grid = await call(owner, `/owner/month?month=${prevMonth}`);
+    const days = grid.data.people.find((p: any) => p.id === suresh.id).days;
+    expect(days.filter((d: any) => d.status === 'Present').length).toBeGreaterThan(5);
+    expect(days.some((d: any) => d.overtimeMinutes)).toBe(false);
+    // Yesterday (when it was a working day) has his In and no Out, for the owner's "Still in" card.
+    const y = punches.filter((p) => p.date === yesterday).map((p) => p.kind);
+    expect(y.includes('Out')).toBe(false);
+  });
+
   it('the month before last is saved for everyone who worked then, matching Salaries to the paisa', async () => {
     const owner = await login('9000000001');
     const { prev2Month } = months();

@@ -94,6 +94,26 @@ export const lateOutOpen = (now: string, shift: { start: string; minutes: number
 export const crossesMidnight = (split: number | null, timeIn?: string | null, timeOut?: string | null) =>
   split != null || outPastMidnight(timeIn, timeOut);
 
+/**
+ * In the early hours, someone whose day began yesterday and isn't closed yet: yesterday has an In and no Out, and
+ * either they are on a night shift (before its split, the punches still go on yesterday) or they are on a day shift,
+ * the late-Out window is open and they haven't punched today. The owner's Today board lists them as "still in".
+ */
+export function stillInFromYesterday(p: { now: string; shift: { start: string; minutes: number }; yesterdayIn?: string | null; yesterdayOut?: string | null; todayIn?: string | null }): boolean {
+  if (!p.yesterdayIn || p.yesterdayOut) return false;
+  const split = nightSplit(p.shift);
+  if (split != null) return toMinutes(p.now) < split;
+  return lateOutOpen(p.now, p.shift) && !p.todayIn;
+}
+
+/** A night shift's end has passed this morning: it is after the shift's end and before its split. */
+export const nightShiftOver = (now: string, shift: { start: string; minutes: number }) => {
+  const split = nightSplit(shift);
+  if (split == null) return false;
+  const end = (toMinutes(shift.start) + shift.minutes) % DAY_MINUTES;
+  return toMinutes(now) >= end && toMinutes(now) < split;
+};
+
 /** Why a shift can't be saved, or null. Same length rules as the main shift. It may run past midnight (a night shift). */
 export function shiftProblem(s: { name: string; start: string; minutes: number }): string | null {
   const name = s.name.trim();

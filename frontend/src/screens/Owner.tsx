@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Me } from '../App';
 import { api, dayName, hours, LABEL, monthName, OT_RATES, readLocation, rupees, short } from '../api';
+import { stillInText, weekdayName } from '../stillin';
 import { copy, Icon, Sheet, ThemeSwitch } from '../ui';
 import { OwnerAdvances } from './Advances';
 import { OwnerBilling } from './Billing';
@@ -11,7 +12,9 @@ import { ShiftsCard } from './Shifts';
 
 type Status = 'Present' | 'Late' | 'HalfDay' | 'Leave' | 'Absent' | 'Off' | 'Holiday' | 'NotYet';
 interface Person { id: string; name: string; designation: string | null; mobile: string; timeIn: string | null; lateReason: string | null; status: Status; markedByOwner: boolean; note: string | null; punches: Record<string, string>; fixed?: string[];
-  shift?: { id: string | null; name: string; start: string }; lateAfter?: string }
+  shift?: { id: string | null; name: string; start: string; end?: string; night?: boolean }; lateAfter?: string }
+/** Yesterday's row for someone still at work in the early hours (night shift, or a day shift past midnight). */
+interface StillIn extends Person { date: string; onLunch: boolean; shiftOver: boolean }
 
 const shiftDate = (iso: string, days: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
 const shiftMonth = (m: string, n: number) => { const d = new Date(`${m}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
@@ -80,8 +83,10 @@ function PunchFix({ person, date, onSaved }: { person: Person; date: string; onS
 
 export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
   const [date, setDate] = useState<string | null>(null);
-  const { data, error, load } = useLoad<{ date: string; today: string; now: string; shiftStart: string; lateAfter: string; holiday: string | null; people: Person[] }>(`/owner/today${date ? `?date=${date}` : ''}`);
+  const { data, error, load } = useLoad<{ date: string; today: string; now: string; shiftStart: string; lateAfter: string; holiday: string | null; people: Person[]; stillIn?: StillIn[] }>(`/owner/today${date ? `?date=${date}` : ''}`);
   const [open, setOpen] = useState<Person | null>(null);
+  // Someone still in from yesterday opens their sheet on yesterday's date, where the Out belongs.
+  const [openYesterday, setOpenYesterday] = useState<StillIn | null>(null);
   if (error) return <div className="error">{error}</div>;
   if (!data) return <p className="meta">Loading…</p>;
   const by = (s: Status) => data.people.filter((p) => p.status === s);
@@ -108,6 +113,22 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
     {manager && <p className="meta" style={{ margin: 0 }}>You can mark days, fix punch times, and answer leave and bills for the team. Your own days, leave and bills go to the owner.</p>}
     {data.holiday && <div className="card row" style={{ padding: 12 }}><span className="pill s-Holiday">Holiday</span><div className="grow"><div style={{ fontWeight: 600 }}>{data.holiday}</div><div className="meta">The shop is shut. Nobody is marked absent, and pay isn’t cut.</div></div></div>}
     {data.people.length === 0 && !manager && <div className="card stack"><h2>Add your staff</h2><p className="meta" style={{ margin: 0 }}>Each person signs in on their own phone with their mobile number.</p><button className="btn" onClick={() => go('staff')}>Add staff</button></div>}
+
+    {isToday && (data.stillIn?.length ?? 0) > 0 && (
+      <div className="card stack" aria-label="Still in from yesterday">
+        <div style={{ fontWeight: 700, fontSize: 14 }}>Still in from {weekdayName(data.stillIn![0].date)} · {data.stillIn!.length}</div>
+        {data.stillIn!.map((p) => {
+          const t = stillInText(p);
+          return (
+            <button key={p.id} className="reg-row" style={{ gridTemplateColumns: '1fr auto' }} onClick={() => setOpenYesterday(p)}>
+              <span className="grow"><span style={{ display: 'block', fontWeight: 600 }}>{p.name}</span><span className="meta">{t.line}</span></span>
+              <span className={`pill s-${t.fix ? 'Late' : 'Present'}`}>{t.pill}</span>
+            </button>
+          );
+        })}
+        <p className="meta" style={{ margin: 0 }}>Their hours go on the day they came in. If someone left without punching out, tap them and fix the Out time.</p>
+      </div>
+    )}
 
     {isToday && pastCutoff && missing.length > 0 && (
       <div className="card stack" style={{ background: 'var(--bad-bg)', borderColor: 'transparent' }}>
@@ -140,6 +161,7 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
       </div>
     )}
     {open && <MarkSheet person={open} date={data.date} onClose={() => setOpen(null)} onSaved={load} />}
+    {openYesterday && <MarkSheet person={openYesterday} date={openYesterday.date} onClose={() => setOpenYesterday(null)} onSaved={load} />}
     {data.people.length > 0 && <OwnerLeaves weeklyOff={b.weeklyOff} onChanged={load} selfId={manager ? me.user?.id : undefined} />}
   </>;
 }

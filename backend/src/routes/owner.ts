@@ -15,7 +15,7 @@ import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveV
 import { clockAfter, nightSplit, allowanceList, asPayType, PAY_TYPES, payText, type PayType, hoursText, MAX_ALLOWANCES, type Allowance, leaveRangeProblem, MAIN_SHIFT_NAME, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, shiftHoursText, shiftProblem, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendRegister } from '../lib/register.js';
 import { reportMonths, sendReport } from '../lib/reports.js';
-import { business, ClaimsChanged, dayBoard, listShifts, shiftFor, monthDays, registerRows, releasePayslips } from '../lib/service.js';
+import { business, ClaimsChanged, dayBoard, listShifts, shiftFor, monthDays, registerRows, releasePayslips, stillInBoard } from '../lib/service.js';
 import { isoDate, isoMonth } from '../lib/validate.js';
 
 export const owner = Router();
@@ -26,7 +26,11 @@ owner.get('/today', async (req, res) => {
   const date = isoDate.safeParse(req.query.date).data ?? todayIst();
   const b = await business(req.user!.businessId);
   const holiday = (await holidayMap(b.id, date, date)).get(date) ?? null;
-  res.json({ date, today: todayIst(), now: timeNowIst(), shiftStart: b.shiftStart, lateAfter: clockAfter(b.shiftStart, b.graceMinutes), holiday, people: await dayBoard(b, date) });
+  const today = todayIst();
+  const now = timeNowIst();
+  // On today's board, the people still at work from yesterday (a night shift, or a day shift that ran past midnight).
+  const stillIn = date === today ? await stillInBoard(b, today, now) : [];
+  res.json({ date, today, now, shiftStart: b.shiftStart, lateAfter: clockAfter(b.shiftStart, b.graceMinutes), holiday, people: await dayBoard(b, date), stillIn });
 });
 
 // ---- Holidays (the whole shop is shut: paid like the weekly off, never a leave day) ----

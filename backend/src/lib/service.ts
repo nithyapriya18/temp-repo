@@ -5,7 +5,7 @@ import { activeAdvancesByUser } from './advances.js';
 import { claimsForMonth } from './claims.js';
 import { holidayMap } from './holidays.js';
 import { defaultType, ensureLeaveTypes, leaveUsed } from './leaves.js';
-import { clockAfter, crossesMidnight, isOvernight, nightSplit,advanceDeductions, allowanceList, asPayType, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, hoursText, isDayOff, leaveLeft, paidMinutes, payText, rupees, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
+import { addDays, clockAfter, crossesMidnight, isOvernight, nightShiftOver, nightSplit, stillInFromYesterday, advanceDeductions, allowanceList, asPayType, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, hoursText, isDayOff, leaveLeft, paidMinutes, payText, rupees, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
 
 export async function business(id: string) {
   return prisma.business.findUniqueOrThrow({ where: { id } });
@@ -39,7 +39,7 @@ export async function dayBoard(b: Business, date: string) {
     return {
       id: u.id, name: u.name, designation: u.designation, mobile: u.mobile,
       // Each person is late against their own shift's start.
-      shift: { id: shift.id, name: shift.name, start: shift.start, night: isOvernight(shift) }, lateAfter: clockAfter(shift.start, b.graceMinutes),
+      shift: { id: shift.id, name: shift.name, start: shift.start, end: clockAfter(shift.start, shift.minutes), night: isOvernight(shift) }, lateAfter: clockAfter(shift.start, b.graceMinutes),
       timeIn, lateReason: mine.find((p) => p.kind === 'In')?.lateReason ?? null,
       punches: Object.fromEntries(mine.map((p) => [p.kind, p.time])),
       // Punches the owner fixed or added by hand (shown as "fixed" so nobody mistakes them for a phone punch).
@@ -47,6 +47,26 @@ export async function dayBoard(b: Business, date: string) {
       status: dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: shift.start, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status, holiday, nightSplit: nightSplit(shift) }),
       markedByOwner: Boolean(mark), note: mark?.note ?? null,
     };
+  });
+}
+
+/**
+ * In the early hours: yesterday's board rows for the people still at work from yesterday (a night shift running, or a
+ * day-shift person who stayed past midnight and hasn't punched out). `shiftOver` marks a night shift whose end has
+ * passed with no Out. Empty outside those hours.
+ */
+export async function stillInBoard(b: Business, today: string, now: string) {
+  const yesterday = addDays(today, -1);
+  const [board, shifts, todayIns] = await Promise.all([
+    dayBoard(b, yesterday),
+    listShifts(b.id),
+    prisma.punch.findMany({ where: { businessId: b.id, date: today, kind: 'In' }, select: { userId: true, time: true } }),
+  ]);
+  const staff = await prisma.user.findMany({ where: { id: { in: board.map((p) => p.id) } }, select: { id: true, shiftId: true } });
+  return board.flatMap((p) => {
+    const shift = shiftOf(b, staff.find((s) => s.id === p.id)?.shiftId ?? null, shifts);
+    const still = stillInFromYesterday({ now, shift, yesterdayIn: p.punches.In, yesterdayOut: p.punches.Out, todayIn: todayIns.find((t) => t.userId === p.id)?.time });
+    return still ? [{ ...p, date: yesterday, onLunch: Boolean(p.punches.LunchOut && !p.punches.LunchIn), shiftOver: nightShiftOver(now, shift) }] : [];
   });
 }
 

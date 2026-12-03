@@ -31,9 +31,15 @@ const dates = [...datesOfMonth(prev2Month), ...datesOfMonth(prev.toISOString().s
 let n = 2;
 // Shifts: Imran works the Evening shift (12:00 for 9 hours, till 21:00), so his day runs 2½ hours later than the main 09:30 shift.
 const eveningShift = await prisma.shift.create({ data: { businessId: b.id, name: 'Evening', start: '12:00', minutes: 540 } });
+// Suresh (security) is the night watchman: Night, 22:00 for 8 hours, till 06:00. His punches go on the date the shift
+// began, so an In at 22:05 and an Out at 06:10 sit on the same day. Yesterday he left without punching out, so the
+// owner's Today board shows him under "Still in from <yesterday>" until 14:00, with a way to fix the Out.
+const nightShift = await prisma.shift.create({ data: { businessId: b.id, name: 'Night', start: '22:00', minutes: 480 } });
+const yesterday = addDays(today, -1);
 for (const [name, designation, salary, payType = 'Monthly'] of people) {
-  const shiftId = name === 'Imran Shaikh' ? eveningShift.id : null;
-  const later = shiftId ? 150 : 0;
+  const night = name === 'Suresh Babu';
+  const shiftId = name === 'Imran Shaikh' ? eveningShift.id : night ? nightShift.id : null;
+  const later = night ? 750 : shiftId ? 150 : 0;
   const u = await prisma.user.create({ data: { businessId: b.id, name, designation, mobile: `90000000${String(n++).padStart(2, '0')}`, passwordHash: pw, monthlySalaryMinor: salary * 100, payType, joiningDate: joined(name), shiftId,
     // Priya (9000000005) is the manager: the team's day, leaves and claims, but no pay, billing or settings.
     isManager: name === 'Priya Nair' } });
@@ -45,6 +51,8 @@ for (const [name, designation, salary, payType = 'Monthly'] of people) {
     await prisma.punch.create({ data: { businessId: b.id, userId: u.id, date, kind: 'In', time, distanceMeters: 20 + r, accuracyMeters: 15, lateReason: r === 2 ? 'Bus late' : null } });
     // Out at the end of the day. The tailor stays late on busy days (overtime); everyone else leaves on time.
     const late = name === 'Faisal Khan' && r % 4 === 0;
+    if (night && date === yesterday) continue;
+    if (night) { await prisma.punch.create({ data: { businessId: b.id, userId: u.id, date, kind: 'Out', time: `06:${String(5 + (r % 10)).padStart(2, '0')}`, distanceMeters: 18 + r, accuracyMeters: 15 } }); continue; }
     await prisma.punch.create({ data: { businessId: b.id, userId: u.id, date, kind: 'Out', time: late ? '20:45' : addMinutes(`18:${String(35 + (r % 10)).padStart(2, '0')}`, later), distanceMeters: 18 + r, accuracyMeters: 15 } });
     // Rohan (hourly) punches his lunch, so his paid hours leave out the 45 minutes.
     if (payType === 'Hourly') await prisma.punch.createMany({ data: [{ businessId: b.id, userId: u.id, date, kind: 'LunchOut', time: '13:30', distanceMeters: 20, accuracyMeters: 15 },
