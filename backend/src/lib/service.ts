@@ -5,7 +5,7 @@ import { activeAdvancesByUser } from './advances.js';
 import { claimsForMonth } from './claims.js';
 import { holidayMap } from './holidays.js';
 import { defaultType, ensureLeaveTypes, leaveUsed } from './leaves.js';
-import { addMinutes, advanceDeductions, allowanceList, asPayType, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, hoursText, isDayOff, leaveLeft, paidMinutes, payText, rupees, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
+import { clockAfter, isOvernight, nightSplit, advanceDeductions, allowanceList, asPayType, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, hoursText, isDayOff, leaveLeft, paidMinutes, payText, rupees, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
 
 export async function business(id: string) {
   return prisma.business.findUniqueOrThrow({ where: { id } });
@@ -39,12 +39,12 @@ export async function dayBoard(b: Business, date: string) {
     return {
       id: u.id, name: u.name, designation: u.designation, mobile: u.mobile,
       // Each person is late against their own shift's start.
-      shift: { id: shift.id, name: shift.name, start: shift.start }, lateAfter: addMinutes(shift.start, b.graceMinutes),
+      shift: { id: shift.id, name: shift.name, start: shift.start, night: isOvernight(shift) }, lateAfter: clockAfter(shift.start, b.graceMinutes),
       timeIn, lateReason: mine.find((p) => p.kind === 'In')?.lateReason ?? null,
       punches: Object.fromEntries(mine.map((p) => [p.kind, p.time])),
       // Punches the owner fixed or added by hand (shown as "fixed" so nobody mistakes them for a phone punch).
       fixed: mine.filter((p) => p.editedByUserId).map((p) => p.kind),
-      status: dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: shift.start, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status, holiday }),
+      status: dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: shift.start, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status, holiday, nightSplit: nightSplit(shift) }),
       markedByOwner: Boolean(mark), note: mark?.note ?? null,
     };
   });
@@ -65,6 +65,7 @@ export async function monthDays(b: Business, users: User[], month: string) {
   for (const u of users) {
     // Late and overtime follow the person's current shift (saved payslips keep what they were).
     const shift = shiftOf(b, u.shiftId, shifts);
+    const split = nightSplit(shift);
     out.set(u.id, dates.map((date) => {
       const mark = marks.find((m) => m.userId === u.id && m.date === date);
       const at = (kind: string) => punches.find((p) => p.userId === u.id && p.date === date && p.kind === kind)?.time;
@@ -74,17 +75,17 @@ export async function monthDays(b: Business, users: User[], month: string) {
       const dayOff = isDayOff(date, b.weeklyOff, holiday);
       const beforeJoining = Boolean(u.joiningDate && date < u.joiningDate);
       const status: DayStatus = beforeJoining ? 'Off'
-        : dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: shift.start, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status, holiday });
+        : dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: shift.start, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status, holiday, nightSplit: split });
       const day: MonthDay = { date, status };
       if (status === 'Leave' && mark?.leaveTypeId) day.leaveTypeId = mark.leaveTypeId;
       if (status === 'Leave' && mark?.half) day.half = true;
       if (holiday) day.holiday = holidays.get(date);
       if (dayOff) day.dayOff = true;
-      const ot = beforeJoining ? 0 : dayOvertimeMinutes({ timeIn, timeOut, shiftMinutes: shift.minutes, dayOff, mark: mark?.status });
+      const ot = beforeJoining ? 0 : dayOvertimeMinutes({ timeIn, timeOut, shiftMinutes: shift.minutes, dayOff, mark: mark?.status, night: split != null });
       if (ot) day.overtimeMinutes = ot;
       // Hourly pay comes from the punches: In to Out, less lunch.
       if (asPayType(u.payType) === 'Hourly' && !beforeJoining) {
-        const worked = paidMinutes({ timeIn, lunchOut: at('LunchOut'), lunchIn: at('LunchIn'), timeOut });
+        const worked = paidMinutes({ timeIn, lunchOut: at('LunchOut'), lunchIn: at('LunchIn'), timeOut, night: split != null });
         if (worked) day.workedMinutes = worked;
       }
       return day;

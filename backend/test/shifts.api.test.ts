@@ -97,7 +97,7 @@ describe('shifts, end to end', () => {
 
   it('bad shifts are refused; staff and other businesses can’t touch shifts', async () => {
     const bad = async (body: unknown) => (await call<{ error: string }>(owner, '/owner/shifts', body));
-    expect((await bad({ name: 'Night', start: '22:00', minutes: 480 })).data.error).toMatch(/midnight/);
+    expect((await bad({ name: 'Night', start: '22:00', minutes: 17 * 60 })).data.error).toMatch(/at most 16/);
     expect((await bad({ name: 'Main shift', start: '14:00', minutes: 480 })).status).toBe(400);
     expect((await bad({ name: 'Evening', start: '14:00', minutes: 200 })).status).toBe(400);
     expect((await bad({ name: 'Evening', start: '14:00' })).status).toBe(400);
@@ -156,19 +156,55 @@ describe('shifts, end to end', () => {
     expect((await call(owner, `/owner/shifts/${evening}`, { start: '13:00', minutes: 600 }, 'PATCH')).status).toBe(200);
     expect(await salaryRow(bilal)).toMatchObject({ released: true, overtimeMinutes: before.overtimeMinutes, overtimeMinor: before.overtimeMinor });
     expect((await call(owner, `/owner/shifts/${evening}`, { name: 'Main shift' }, 'PATCH')).status).toBe(400);
-    expect((await call(owner, `/owner/shifts/${evening}`, { start: '13:00', minutes: 720 }, 'PATCH')).data.error).toMatch(/midnight/);
+    expect((await call(owner, `/owner/shifts/${evening}`, { minutes: 17 * 60 }, 'PATCH')).data.error).toMatch(/at most 16/);
     const audit = (await prisma.auditEvent.findMany({ where: { businessId, action: { startsWith: 'shift' } }, orderBy: { createdAt: 'asc' } })).map((e) => `${e.action}: ${e.detail}`);
     expect(audit).toEqual(['shift.add: Evening 14:00–22:00', 'shift.edit: Evening 14:00–22:00 → Evening 13:00–23:00']);
     expect(await prisma.auditEvent.findFirst({ where: { businessId, action: 'staff.edit', detail: 'Bilal Khan (shift → Evening)' } })).not.toBeNull();
   });
 
-  it('punching in: late is checked against the person’s own shift', async () => {
-    const today = rules.todayIst();
+  it('a night shift: early-hours In is late and goes on the evening it began; hours and overtime run past midnight; owner fixes accept Out at 06:00', async () => {
+    const r = await call<{ id: string }>(owner, '/owner/shifts', { name: 'Night', start: '22:00', minutes: 480 });
+    expect(r.status).toBe(201);
+    const night = r.data.id;
+    expect((await call(owner, '/owner/shifts')).data.shifts).toMatchObject([{ name: 'Evening' }, { name: 'Night', hours: '22:00–06:00 next day' }]);
+    expect((await call(owner, `/owner/staff/${asha}`, { shiftId: night }, 'PATCH')).status).toBe(200);
+    // Staff see the end as next day, and on Punch the shift's date (yesterday's, in the early hours).
     const now = rules.timeNowIst();
-    if (now === '00:00') return; // the first minute of the day can't be late for a 00:00 shift
-    // Main shift starts at 23:59 (nobody is late for it); Evening starts at 00:00 with no grace (everyone is).
-    expect((await call(owner, '/owner/business', { shiftStart: '23:59', graceMinutes: 0, weeklyOff: (rules.weekday(today) + 1) % 7 }, 'PATCH')).status).toBe(200);
-    expect((await call(owner, `/owner/shifts/${evening}`, { start: '00:00', minutes: 480 }, 'PATCH')).status).toBe(200);
+    const me = await call(ashaJar, '/me/today');
+    expect(me.data).toMatchObject({ shiftStart: '22:00', shiftEnd: '06:00', night: true, today: rules.todayIst(),
+      date: rules.workDate(rules.todayIst(), now, 14 * 60) });
+    // Punches the month before last (that month has no saved payslips): stored on the date the shift began.
+    const month = rules.nextMonth(lastMonth, -1);
+    const [d1, d2, d3, d4] = rules.datesOfMonth(month).filter((d) => rules.weekday(d) !== 0 && rules.weekday(d) !== 6).slice(0, 4);
+    const p = (date: string, kind: string, time: string) => ({ businessId, userId: asha, date, kind, time, distanceMeters: 5 });
+    await prisma.punch.createMany({ data: [p(d1, 'In', '22:05'), p(d1, 'Out', '07:00'), p(d2, 'In', '00:30'), p(d2, 'Out', '06:00')] });
+    const days = (await call<{ people: { id: string; days: GridDay[] }[] }>(owner, `/owner/month?month=${month}`)).data.people.find((x) => x.id === asha)!.days;
+    expect(days.find((d) => d.date === d1)).toMatchObject({ status: 'Present', overtimeMinutes: 45 }); // 8h55m on an 8h shift
+    expect(days.find((d) => d.date === d2)).toMatchObject({ status: 'Late' });
+    expect(days.find((d) => d.date === d2)!.overtimeMinutes).toBeUndefined();
+    // The owner fixes a night with a forgotten Out: 22:00 to 06:00 is in order; 22:00 to 21:00 isn't.
+    const fix = (date: string, times: Record<string, string>) => call<{ error?: string }>(owner, '/owner/punches', { userId: asha, date, times, reason: 'phone died' }, 'PUT');
+    expect((await fix(d3, { In: '22:00', LunchOut: '02:00', LunchIn: '02:30', Out: '06:00' })).status).toBe(200);
+    expect((await fix(d4, { In: '22:00', Out: '21:00' })).data.error).toBe('Out (21:00) has to be after In (22:00).');
+    const after = (await call<{ people: { id: string; days: GridDay[] }[] }>(owner, `/owner/month?month=${month}`)).data.people.find((x) => x.id === asha)!.days;
+    expect(after.find((d) => d.date === d3)).toMatchObject({ status: 'Present' });
+    // Removing the Night shift puts Asha back on the main shift.
+    expect((await call(owner, `/owner/shifts/${night}`, undefined, 'DELETE')).data).toEqual({ ok: true, moved: 1 });
+  });
+
+  // Starts set relative to now, so the test means the same whatever the time of day (shifts may cross midnight).
+  let mainStart = '';
+  let eveningStart = '';
+  it('punching in: late is checked against the person’s own shift', async () => {
+    const now = rules.timeNowIst();
+    // Main shift starts now with 2 hours' grace (Asha is on time); Evening started 3 hours ago (Bilal is late).
+    mainStart = now;
+    eveningStart = rules.clockAfter(now, -180);
+    const today = rules.todayIst();
+    expect((await call(owner, '/owner/business', { shiftStart: mainStart, shiftMinutes: 240, graceMinutes: 120, weeklyOff: (rules.weekday(today) + 1) % 7 }, 'PATCH')).status).toBe(200);
+    expect((await call(owner, `/owner/shifts/${evening}`, { start: eveningStart, minutes: 240 }, 'PATCH')).status).toBe(200);
+    // Evening may have begun yesterday evening (it is 01:00 now, say): then the punch goes on yesterday's date.
+    const bilalDate = rules.workDate(today, now, rules.nightSplit({ start: eveningStart, minutes: 240 }));
     const punch = { kind: 'In', latitude: 12.9, longitude: 77.6, accuracy: 10 };
     const b = await call<{ needReason?: boolean }>(bilalJar, '/me/punch', punch);
     expect(b.status).toBe(422);
@@ -180,7 +216,7 @@ describe('shifts, end to end', () => {
     const hindi = await call<{ late: boolean }>(bilalJar, '/me/punch', { ...punch, lateReason: 'बस देर से आई' });
     expect(hindi.status).toBe(201);
     expect(hindi.data.late).toBe(true);
-    expect((await prisma.punch.findFirst({ where: { userId: bilal, kind: 'In', date: today } }))?.lateReason).toBe('बस देर से आई');
+    expect((await prisma.punch.findFirst({ where: { userId: bilal, kind: 'In', date: bilalDate } }))?.lateReason).toBe('बस देर से आई');
     // Punching In twice, and a lunch punch from far away, come back with their codes and values.
     expect((await call(bilalJar, '/me/punch', punch)).data).toMatchObject({ code: 'stepDone' });
     const far = await call<{ code: string; vars: Record<string, string>; distance: number }>(bilalJar, '/me/punch', { ...punch, kind: 'LunchOut', latitude: 13.0 });
@@ -188,7 +224,7 @@ describe('shifts, end to end', () => {
     expect(far.data.code).toBe('outside');
     expect(far.data.vars).toEqual({ distance: String(far.data.distance), radius: expect.stringMatching(/^\d+$/) });
     // Owner answers stay plain English with no code.
-    expect((await call(owner, `/owner/shifts/${evening}`, { start: '13:00', minutes: 720 }, 'PATCH')).data).not.toHaveProperty('code');
+    expect((await call(owner, `/owner/shifts/${evening}`, { minutes: 100 }, 'PATCH')).data).not.toHaveProperty('code');
     const a = await call<{ late: boolean }>(ashaJar, '/me/punch', punch);
     expect(a.status).toBe(201);
     expect(a.data.late).toBe(false);
@@ -203,13 +239,14 @@ describe('shifts, end to end', () => {
     expect(staffRows.find((r) => r[0] === 'Asha Rao')?.[7]).toBe('Main shift');
     expect(staffRows.find((r) => r[0] === 'Hari Owner')?.[7]).toBe('');
     const shiftRows = wb.getWorksheet('Shifts')!.getSheetValues().slice(2).map((r) => (r as unknown[]).slice(1));
-    expect(shiftRows).toEqual([['Main shift', '23:59', '23:59', 9, 1], ['Evening', '00:00', '08:00', 8, 1]]);
+    const ends = (start: string) => `${rules.clockAfter(start, 240)}${rules.isOvernight({ start, minutes: 240 }) ? ' next day' : ''}`;
+    expect(shiftRows).toEqual([['Main shift', mainStart, ends(mainStart), 4, 1], ['Evening', eveningStart, ends(eveningStart), 4, 1]]);
 
     const r = await call<{ moved: number }>(owner, `/owner/shifts/${evening}`, undefined, 'DELETE');
     expect(r.data).toEqual({ ok: true, moved: 1 });
     expect((await prisma.user.findUniqueOrThrow({ where: { id: bilal } })).shiftId).toBeNull();
     expect((await call(owner, `/owner/shifts/${evening}`, undefined, 'DELETE')).status).toBe(404);
-    expect((await call(bilalJar, '/me/today')).data).toMatchObject({ shiftStart: '23:59', shiftName: null });
-    expect(await prisma.auditEvent.findFirst({ where: { businessId, action: 'shift.remove', detail: 'Evening 00:00–08:00 (1 moved to Main shift)' } })).not.toBeNull();
+    expect((await call(bilalJar, '/me/today')).data).toMatchObject({ shiftStart: mainStart, shiftName: null });
+    expect(await prisma.auditEvent.findFirst({ where: { businessId, action: 'shift.remove', detail: `Evening ${rules.shiftHoursText({ start: eveningStart, minutes: 240 })} (1 moved to Main shift)` } })).not.toBeNull();
   });
 });

@@ -12,10 +12,10 @@ import { sendInvoice } from '../lib/invoice.js';
 import { claimListSelect, claimView, payMonthFor, sendPhoto } from '../lib/claims.js';
 import { holidayMap, savedMonths } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveView, overBalance, writeLeaveMarks } from '../lib/leaves.js';
-import { addMinutes, allowanceList, asPayType, PAY_TYPES, payText, type PayType, hoursText, MAX_ALLOWANCES, type Allowance, leaveRangeProblem, MAIN_SHIFT_NAME, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, shiftHoursText, shiftProblem, timeNowIst, todayIst } from '../lib/rules.js';
+import { clockAfter, nightSplit, allowanceList, asPayType, PAY_TYPES, payText, type PayType, hoursText, MAX_ALLOWANCES, type Allowance, leaveRangeProblem, MAIN_SHIFT_NAME, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, shiftHoursText, shiftProblem, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendRegister } from '../lib/register.js';
 import { reportMonths, sendReport } from '../lib/reports.js';
-import { business, ClaimsChanged, dayBoard, listShifts, monthDays, registerRows, releasePayslips } from '../lib/service.js';
+import { business, ClaimsChanged, dayBoard, listShifts, shiftFor, monthDays, registerRows, releasePayslips } from '../lib/service.js';
 import { isoDate, isoMonth } from '../lib/validate.js';
 
 export const owner = Router();
@@ -26,7 +26,7 @@ owner.get('/today', async (req, res) => {
   const date = isoDate.safeParse(req.query.date).data ?? todayIst();
   const b = await business(req.user!.businessId);
   const holiday = (await holidayMap(b.id, date, date)).get(date) ?? null;
-  res.json({ date, today: todayIst(), now: timeNowIst(), shiftStart: b.shiftStart, lateAfter: addMinutes(b.shiftStart, b.graceMinutes), holiday, people: await dayBoard(b, date) });
+  res.json({ date, today: todayIst(), now: timeNowIst(), shiftStart: b.shiftStart, lateAfter: clockAfter(b.shiftStart, b.graceMinutes), holiday, people: await dayBoard(b, date) });
 });
 
 // ---- Holidays (the whole shop is shut: paid like the weekly off, never a leave day) ----
@@ -119,7 +119,8 @@ owner.put('/punches', async (req, res) => {
   if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
   const self = selfProblem(req, u.id);
   if (self) return res.status(403).json({ error: self });
-  const problem = punchTimesProblem(times, { date, today: todayIst(), now: timeNowIst(), joiningDate: u.joiningDate });
+  // A night shift's Out after midnight is the next morning, so 22:00 → 06:00 is in order.
+  const problem = punchTimesProblem(times, { date, today: todayIst(), now: timeNowIst(), joiningDate: u.joiningDate, nightSplit: nightSplit(await shiftFor(await business(u.businessId), u)) });
   if (problem) return res.status(400).json({ error: problem });
   if (await prisma.payslip.findFirst({ where: { userId: u.id, month: date.slice(0, 7), status: 'Released' } })) return res.status(409).json({ error: `${u.name}’s payslip for this month is already saved, so this day can’t change.` });
   const have = await prisma.punch.findMany({ where: { userId: u.id, date } });

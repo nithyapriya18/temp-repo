@@ -156,6 +156,10 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   location too rough, late without a reason), and leave, advance and bill refusals. Staff routes answer with a code
   and values next to the English text; the app shows that message in Hindi, Kannada or Tamil, with dates as words.
   The phone's own location and "can't reach Roll Call" messages are translated too. Owner screens stay English. 315 tests.
+- 4 Dec (night build, round 29): night shifts. A shift (or the main shift) may run past midnight, like Night 22:00
+  for 8 hours ("22:00–06:00 next day"). A punch in the early hours goes on the date the shift began, so Out at 06:00
+  closes last night's shift; In at 00:30 is late. Hours, overtime and hourly pay count across midnight; the owner's
+  punch fix accepts In 22:00, Out 06:00. Punch shows "ends 06:00 next day" and "Night shift from <day>". 321 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

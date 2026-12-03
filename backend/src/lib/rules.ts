@@ -17,7 +17,12 @@ export const addMinutes = (hhmm: string, minutes: number) => {
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 };
 
-export const isLate = (timeIn: string, shiftStart: string, graceMinutes: number) => timeIn > addMinutes(shiftStart, graceMinutes);
+/**
+ * In after the shift start plus the grace minutes. On a night shift (pass its `nightSplit`), an In after midnight
+ * counts as the next day, so 00:30 is late for a 22:00 shift.
+ */
+export const isLate = (timeIn: string, shiftStart: string, graceMinutes: number, split: number | null = null) =>
+  shiftClock(timeIn, split) > minutesOf(shiftStart) + graceMinutes;
 /** A late reason needs 3 letters or digits in any script (Hindi, Kannada and Tamil letters and vowel signs count; spaces and dots don't). */
 export const LATE_REASON_MIN = 3;
 export const reasonLetters = (s: string) => s.replace(/[^\p{L}\p{M}\p{N}]/gu, '').length;
@@ -36,7 +41,41 @@ export function shiftOf(b: { shiftStart: string; shiftMinutes: number }, shiftId
 
 const toMinutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
-/** Why a shift can't be saved, or null. Same length rules as the main shift; it has to end by midnight. */
+// ---- Night shifts ----
+// A shift that runs past midnight (22:00 for 8 hours ends at 06:00). Its punches all belong to the date the shift
+// started, and are stored with their clock time. Times after midnight count as the next day when comparing.
+export const DAY_MINUTES = 24 * 60;
+
+/** The shift ends after midnight. */
+export const isOvernight = (s: { start: string; minutes: number }) => toMinutes(s.start) + s.minutes > DAY_MINUTES;
+
+/** A clock time `minutes` later, going round midnight: clockAfter('22:00', 480) = '06:00'. */
+export const clockAfter = (hhmm: string, minutes: number) => {
+  const t = (((toMinutes(hhmm) + minutes) % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES;
+  return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+};
+
+/**
+ * For a night shift, the clock minute halfway between its end and its next start (14:00 for 22:00 to 06:00).
+ * A punch before it belongs to the shift that began the evening before. Null for a shift that ends by midnight.
+ */
+export function nightSplit(s: { start: string; minutes: number }): number | null {
+  if (!isOvernight(s)) return null;
+  const end = (toMinutes(s.start) + s.minutes) % DAY_MINUTES;
+  return end + Math.floor((DAY_MINUTES - s.minutes) / 2);
+}
+
+/** Minutes from the start of the shift's date: on a night shift, a time before the split is the next day (02:00 → 26:00). */
+export const shiftClock = (hhmm: string, split: number | null) => {
+  const m = toMinutes(hhmm);
+  return split != null && m < split ? m + DAY_MINUTES : m;
+};
+
+/** The date a punch made now belongs to: on a night shift, the early hours belong to the shift that started yesterday. */
+export const workDate = (today: string, now: string, split: number | null) =>
+  split != null && toMinutes(now) < split ? addDays(today, -1) : today;
+
+/** Why a shift can't be saved, or null. Same length rules as the main shift. It may run past midnight (a night shift). */
 export function shiftProblem(s: { name: string; start: string; minutes: number }): string | null {
   const name = s.name.trim();
   if (name.length < 2 || name.length > 30) return 'Give the shift a short name, like Morning or Evening.';
@@ -45,12 +84,12 @@ export function shiftProblem(s: { name: string; start: string; minutes: number }
   if (!Number.isInteger(s.minutes) || s.minutes < 4 * 60) return 'A shift is at least 4 hours.';
   if (s.minutes > 16 * 60) return 'A shift is at most 16 hours.';
   if (s.minutes % 15) return 'Shift length goes in steps of 15 minutes.';
-  if (toMinutes(s.start) + s.minutes > 24 * 60) return 'A shift has to end by midnight. Shifts that run past midnight aren’t supported yet.';
   return null;
 }
 
-/** "14:00–22:00" (end = start + length). */
-export const shiftHoursText = (s: { start: string; minutes: number }) => `${s.start}–${addMinutes(s.start, s.minutes)}`;
+/** "14:00–22:00", or "22:00–06:00 next day" for a night shift. */
+export const shiftHoursText = (s: { start: string; minutes: number }) =>
+  `${s.start}–${clockAfter(s.start, s.minutes)}${isOvernight(s) ? ' next day' : ''}`;
 
 export const weekday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
 
@@ -81,6 +120,8 @@ export interface DayInput {
   mark?: string | null;
   /** The business has a holiday on this date. */
   holiday?: boolean;
+  /** The person's shift runs past midnight: its `nightSplit`. */
+  nightSplit?: number | null;
 }
 
 /** The calendar gives this date off: the weekly off or a business holiday. */
@@ -93,7 +134,7 @@ export const isDayOff = (date: string, weeklyOff: number, holiday?: boolean) => 
  */
 export function dayStatus(d: DayInput): DayStatus {
   if (d.mark) return d.mark as DayStatus;
-  if (d.timeIn) return !isDayOff(d.date, d.weeklyOff, d.holiday) && isLate(d.timeIn, d.shiftStart, d.graceMinutes) ? 'Late' : 'Present';
+  if (d.timeIn) return !isDayOff(d.date, d.weeklyOff, d.holiday) && isLate(d.timeIn, d.shiftStart, d.graceMinutes, d.nightSplit ?? null) ? 'Late' : 'Present';
   if (d.holiday) return 'Holiday';
   if (weekday(d.date) === d.weeklyOff) return 'Off';
   if (d.date < d.today) return 'Absent';
@@ -144,11 +185,11 @@ export const asPayType = (s: string | null | undefined): PayType => (PAY_TYPES a
 /** "₹18,000 a month", "₹700 a day", "₹90 an hour". */
 export const payText = (amountMinor: number, payType: PayType) => `${rupees(amountMinor)} ${payType === 'Daily' ? 'a day' : payType === 'Hourly' ? 'an hour' : 'a month'}`;
 
-/** Minutes paid for an hourly day: In to Out, less the lunch break when both lunch punches are there. */
-export function paidMinutes(p: { timeIn?: string | null; lunchOut?: string | null; lunchIn?: string | null; timeOut?: string | null }): number {
-  const total = shiftWorkedMinutes(p.timeIn, p.timeOut);
+/** Minutes paid for an hourly day: In to Out, less the lunch break when both lunch punches are there. `night`: the shift runs past midnight. */
+export function paidMinutes(p: { timeIn?: string | null; lunchOut?: string | null; lunchIn?: string | null; timeOut?: string | null; night?: boolean }): number {
+  const total = shiftWorkedMinutes(p.timeIn, p.timeOut, p.night);
   if (!total) return 0;
-  const lunch = p.lunchOut && p.lunchIn ? Math.max(0, minutesOf(p.lunchIn) - minutesOf(p.lunchOut)) : 0;
+  const lunch = p.lunchOut && p.lunchIn ? clockGap(p.lunchOut, p.lunchIn, p.night) : 0;
   return Math.max(0, total - lunch);
 }
 
@@ -354,10 +395,19 @@ export const OVERTIME_STEP_MINUTES = 15;
 
 export const minutesOf = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
 
-/** Minutes from In to Out (lunch included); 0 without both punches or if Out isn't after In. */
-export function shiftWorkedMinutes(timeIn?: string | null, timeOut?: string | null): number {
+/**
+ * Minutes from one clock time to a later one. On a night shift, a later time that reads earlier went past midnight
+ * (22:00 to 06:00 is 8 hours). On a day shift it is a mistake and counts as nothing.
+ */
+const clockGap = (from: string, to: string, night = false) => {
+  const d = minutesOf(to) - minutesOf(from);
+  return d >= 0 ? d : night ? d + DAY_MINUTES : 0;
+};
+
+/** Minutes from In to Out (lunch included), across midnight on a night shift; 0 without both punches or if Out isn't after In. */
+export function shiftWorkedMinutes(timeIn?: string | null, timeOut?: string | null, night = false): number {
   if (!timeIn || !timeOut) return 0;
-  return Math.max(0, minutesOf(timeOut) - minutesOf(timeIn));
+  return clockGap(timeIn, timeOut, night);
 }
 
 /**
@@ -365,9 +415,9 @@ export function shiftWorkedMinutes(timeIn?: string | null, timeOut?: string | nu
  * the owner marked Off): all of it. Counted in whole 15 minutes, and only from 30 minutes. A day marked Half day,
  * Leave or Absent has none (the shift wasn't worked in full).
  */
-export function dayOvertimeMinutes(d: { timeIn?: string | null; timeOut?: string | null; shiftMinutes: number; dayOff: boolean; mark?: string | null }): number {
+export function dayOvertimeMinutes(d: { timeIn?: string | null; timeOut?: string | null; shiftMinutes: number; dayOff: boolean; mark?: string | null; night?: boolean }): number {
   if (d.mark === 'HalfDay' || d.mark === 'Leave' || d.mark === 'Absent') return 0;
-  const worked = shiftWorkedMinutes(d.timeIn, d.timeOut);
+  const worked = shiftWorkedMinutes(d.timeIn, d.timeOut, d.night);
   const extra = d.dayOff || d.mark === 'Off' ? worked : worked - d.shiftMinutes;
   if (extra < OVERTIME_MIN_MINUTES) return 0;
   return Math.floor(extra / OVERTIME_STEP_MINUTES) * OVERTIME_STEP_MINUTES;
@@ -395,18 +445,28 @@ export type PunchTimes = Partial<Record<PunchKind, string | null>>;
 export const isClockTime = (s: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
 const PUNCH_WORDS: Record<PunchKind, string> = { In: 'In', LunchOut: 'Lunch out', LunchIn: 'Back from lunch', Out: 'Out' };
 
-/** Why a corrected day can't be saved, or null. Times must run In → Lunch out → Back from lunch → Out, and can't be in the future. */
-export function punchTimesProblem(times: PunchTimes, ctx: { date: string; today: string; now: string; joiningDate?: string | null }): string | null {
+/**
+ * Why a corrected day can't be saved, or null. Times must run In → Lunch out → Back from lunch → Out, and can't be in
+ * the future. On a night shift (pass its `nightSplit`), times after midnight are the next morning: In 22:00, Out 06:00.
+ */
+export function punchTimesProblem(times: PunchTimes, ctx: { date: string; today: string; now: string; joiningDate?: string | null; nightSplit?: number | null }): string | null {
   if (ctx.date > ctx.today) return 'Punch times can only be fixed for today or earlier.';
   if (ctx.joiningDate && ctx.date < ctx.joiningDate) return 'That day is before this person joined.';
   const set = PUNCH_KINDS.filter((k) => times[k]);
   for (const k of set) if (!isClockTime(times[k]!)) return `${PUNCH_WORDS[k]} time should look like 09:30.`;
   if (set.length && !times.In) return 'Add the In time first. Lunch and Out come after it.';
   if (times.LunchIn && !times.LunchOut) return 'Add the Lunch out time too, or clear Back from lunch.';
+  const split = ctx.nightSplit ?? null;
+  const at = (k: PunchKind) => shiftClock(times[k]!, split);
+  const nextDay = (k: PunchKind) => (split != null && at(k) >= DAY_MINUTES ? ' next morning' : '');
   for (let i = 1; i < set.length; i++) {
-    if (times[set[i]]! <= times[set[i - 1]]!) return `${PUNCH_WORDS[set[i]]} (${times[set[i]]}) has to be after ${PUNCH_WORDS[set[i - 1]]} (${times[set[i - 1]]}).`;
+    if (at(set[i]) <= at(set[i - 1])) return `${PUNCH_WORDS[set[i]]} (${times[set[i]]}${nextDay(set[i])}) has to be after ${PUNCH_WORDS[set[i - 1]]} (${times[set[i - 1]]}${nextDay(set[i - 1])}).`;
   }
-  if (ctx.date === ctx.today) { const later = set.find((k) => times[k]! > ctx.now); if (later) return `${PUNCH_WORDS[later]} (${times[later]}) is later than now.`; }
+  // Now, in minutes from the start of the day being fixed (yesterday's night shift is still going at 02:00 today).
+  const daysBack = Math.round((Date.parse(`${ctx.today}T00:00:00Z`) - Date.parse(`${ctx.date}T00:00:00Z`)) / 86_400_000);
+  const nowAt = daysBack * DAY_MINUTES + minutesOf(ctx.now);
+  const later = set.find((k) => at(k) > nowAt);
+  if (later) return `${PUNCH_WORDS[later]} (${times[later]}${nextDay(later)}) is later than now.`;
   return null;
 }
 

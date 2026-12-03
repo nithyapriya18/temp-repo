@@ -3,7 +3,7 @@ import type { Business } from '@prisma/client';
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import { prisma } from './db.js';
-import { addMinutes, allowanceList, asPayType, leaveAmount, MAIN_SHIFT_NAME, type PayType } from './rules.js';
+import { clockAfter, isOvernight, allowanceList, asPayType, leaveAmount, MAIN_SHIFT_NAME, type PayType } from './rules.js';
 
 const PAY_WORDS: Record<PayType, string> = { Monthly: 'Month', Daily: 'Day', Hourly: 'Hour' };
 
@@ -39,7 +39,7 @@ export async function exportWorkbook(res: Response, b: Business) {
         takes(b.pfEnabled, u.noPf, u), takes(b.esiEnabled, u.noEsi, u), al.reduce((s, a) => s + a.amountMinor, 0) / 100, al.map((a) => `${a.name} ${a.amountMinor / 100}`).join(', '),
         u.role !== 'Staff' || u.monthlySalaryMinor == null ? '' : PAY_WORDS[asPayType(u.payType)]]; }));
   sheet('Shifts', ['Shift', 'Starts', 'Ends', 'Hours (lunch included)', 'People'],
-    [{ id: null, name: MAIN_SHIFT_NAME, start: b.shiftStart, minutes: b.shiftMinutes }, ...shifts].map((s) => [s.name, s.start, addMinutes(s.start, s.minutes), s.minutes / 60,
+    [{ id: null, name: MAIN_SHIFT_NAME, start: b.shiftStart, minutes: b.shiftMinutes }, ...shifts].map((s) => [s.name, s.start, `${clockAfter(s.start, s.minutes)}${isOvernight(s) ? ' next day' : ''}`, s.minutes / 60,
       users.filter((u) => u.role === 'Staff' && u.active && (u.shiftId ?? null) === s.id).length]));
   sheet('Punches', ['Date', 'Name', 'Step', 'Time', 'Metres from shop', 'Late reason', 'Fixed by', 'Punched on phone at', 'Why fixed'],
     punches.map((p) => [p.date, name.get(p.userId), p.kind, p.time, p.distanceMeters ?? '', p.lateReason ?? '',

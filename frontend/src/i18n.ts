@@ -51,6 +51,8 @@ export const STRINGS = {
   shiftStarts: e('{shift} starts at {time}', '{shift} शुरू: {time}', '{shift} ಶುರು: {time}', '{shift} தொடக்கம்: {time}'),
   shiftStarted: e('{shift} started at {time}', '{shift} शुरू हो चुकी: {time}', '{shift} ಶುರುವಾಗಿದೆ: {time}', '{shift} தொடங்கிவிட்டது: {time}'),
   shiftEnds: e(', ends {time}', ', ख़त्म: {time}', ', ಮುಗಿಯುವುದು: {time}', ', முடிவு: {time}'),
+  shiftEndsNextDay: e(', ends {time} next day', ', ख़त्म: अगले दिन {time}', ', ಮುಗಿಯುವುದು: ಮರುದಿನ {time}', ', முடிவு: மறுநாள் {time}'),
+  nightShiftFrom: e('Night shift from {day}', '{day} से रात की शिफ़्ट', '{day} ರಿಂದ ರಾತ್ರಿ ಪಾಳಿ', '{day} முதல் இரவுப் பணி'),
   noLocation: e('The owner hasn’t set the shop location yet, so punching is off. Ask them to open Settings.',
     'मालिक ने अभी दुकान की लोकेशन नहीं डाली है, इसलिए पंच बंद है। उनसे Settings खोलने को कहें।',
     'ಮಾಲೀಕರು ಇನ್ನೂ ಅಂಗಡಿಯ ಸ್ಥಳ ಹಾಕಿಲ್ಲ, ಹಾಗಾಗಿ ಪಂಚ್ ಮಾಡಲು ಆಗುವುದಿಲ್ಲ. Settings ತೆರೆಯಲು ಅವರಿಗೆ ಹೇಳಿ.',

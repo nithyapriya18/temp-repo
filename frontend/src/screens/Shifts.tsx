@@ -1,5 +1,5 @@
 // Settings → Shifts: named shifts besides the main one (say Morning 07:00 and Evening 14:00). Each person is put on one
-// under Staff; their late cut-off and overtime follow that shift. Shifts end by midnight (no night shifts yet).
+// under Staff; their late cut-off and overtime follow that shift. A shift may run past midnight (a night shift).
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 
@@ -61,7 +61,7 @@ export function ShiftsCard({ graceMinutes }: { graceMinutes: number }) {
           {f.id && <button type="button" className="link" onClick={() => setF(EMPTY)}>Cancel</button>}
         </div>
       </form>
-      <p className="meta" style={{ margin: 0 }}>A shift has to end by midnight. Changing a shift changes late and overtime for days not yet on a saved payslip; saved payslips don’t change.</p>
+      <p className="meta" style={{ margin: 0 }}>A shift can run past midnight, like a Night shift from 22:00 for 8 hours. Its punches all go on the day it started, so Out at 06:00 closes the night that began the evening before. Changing a shift changes late and overtime for days not yet on a saved payslip; saved payslips don’t change.</p>
       {msg && <div className="okmsg">{msg}</div>}
       {error && <div className="error">{error}</div>}
     </div>

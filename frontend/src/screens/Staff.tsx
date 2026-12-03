@@ -7,7 +7,7 @@ import { StaffAdvances } from './Advances';
 import { StaffClaims } from './Claims';
 import { StaffLeaves } from './Leaves';
 
-interface Today { date: string; now: string; shiftStart: string; shiftName?: string | null; shiftEnd?: string; graceMinutes: number; radiusMeters: number; hasLocation: boolean; businessName: string;
+interface Today { date: string; today?: string; night?: boolean; now: string; shiftStart: string; shiftName?: string | null; shiftEnd?: string; graceMinutes: number; radiusMeters: number; hasLocation: boolean; businessName: string;
   punches: Record<string, { time: string; distance: number | null; fixedByOwner?: boolean }>; next: 'In' | 'LunchOut' | 'LunchIn' | 'Out' | null; mark: string | null; markHalf?: boolean;
   holiday: string | null; nextHoliday: { date: string; name: string } | null }
 
@@ -58,12 +58,17 @@ export function StaffHome({ me }: { me: Me }) {
   const offToday = (t.mark === 'Leave' && !halfLeave) || t.mark === 'Off';
   // The shift's own name is the owner's text, so it is shown as typed; English adds "shift" when the name doesn't say it.
   const shift = !t.shiftName ? tr('shiftWord') : tr.lang === 'en' && !/shift$/i.test(t.shiftName) ? `${t.shiftName} shift` : t.shiftName;
-  const lateLine = halfLeave ? tr('halfLeave')
-    : tr(!inTime && now > t.shiftStart ? 'shiftStarted' : 'shiftStarts', { shift, time: short(t.shiftStart) }) + (t.shiftName && t.shiftEnd ? tr('shiftEnds', { time: short(t.shiftEnd) }) : '');
+  // On a night shift after midnight, `date` is still the day the shift began, so it has started whatever the clock says.
+  const lateNight = Boolean(t.today && t.date !== t.today);
+  const started = lateNight || now > t.shiftStart;
+  const endLine = t.shiftEnd && (t.shiftName || t.night) ? tr(t.night ? 'shiftEndsNextDay' : 'shiftEnds', { time: short(t.shiftEnd) }) : '';
+  const lateLine = halfLeave ? tr('halfLeave') : tr(!inTime && started ? 'shiftStarted' : 'shiftStarts', { shift, time: short(t.shiftStart) }) + endLine;
   const reasonKey = REASONS.find((r) => r.value === reason);
 
   return <>
-    <div className="top"><div><div className="meta">{dayNameIn(tr.lang, t.date)}</div><div className="meta">{t.businessName}</div></div></div>
+    <div className="top"><div><div className="meta">{dayNameIn(tr.lang, t.today ?? t.date)}</div>
+      {lateNight && <div className="meta">{tr('nightShiftFrom', { day: dayNameIn(tr.lang, t.date) })}</div>}
+      <div className="meta">{t.businessName}</div></div></div>
     <div className="punch-wrap">
       <div className="meta">{tr('hello', { name: first })}</div>
       <div className="clock">{now}</div>
