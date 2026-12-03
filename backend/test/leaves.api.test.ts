@@ -261,5 +261,11 @@ describe('leaves, end to end', () => {
     const staff = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff' } });
     const grid = await (await import('../src/lib/service.js')).monthDays(b, staff, prevMonth);
     expect([...grid.values()].every((days) => days.find((d) => d.date === holidays[0].date)!.status === 'Holiday')).toBe(true);
+    // Punch corrections: Ravi's Out on one day last month was added by the owner, with a reason, and it is in the log.
+    const fixed = await prisma.punch.findMany({ where: { businessId: b.id, editedByUserId: { not: null } }, include: { user: true } });
+    expect(fixed).toHaveLength(1);
+    expect(fixed[0]).toMatchObject({ kind: 'Out', time: '18:30', originalTime: null, distanceMeters: null, user: { name: 'Ravi Kumar' } });
+    expect(fixed[0].date.slice(0, 7)).toBe(prevMonth);
+    expect(await prisma.auditEvent.count({ where: { businessId: b.id, action: 'punch.fix' } })).toBe(1);
   }, 60_000);
 });

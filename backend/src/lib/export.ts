@@ -28,8 +28,9 @@ export async function exportWorkbook(res: Response, b: Business) {
   };
   sheet('Staff', ['Name', 'Mobile', 'Role', 'Designation', 'Monthly salary (Rs)', 'Joined', 'Active'],
     users.map((u) => [u.name, u.mobile, u.role, u.designation ?? '', u.monthlySalaryMinor != null ? u.monthlySalaryMinor / 100 : '', u.joiningDate ?? '', u.active ? 'Yes' : 'No']));
-  sheet('Punches', ['Date', 'Name', 'Step', 'Time', 'Metres from shop', 'Late reason'],
-    punches.map((p) => [p.date, name.get(p.userId), p.kind, p.time, p.distanceMeters ?? '', p.lateReason ?? '']));
+  sheet('Punches', ['Date', 'Name', 'Step', 'Time', 'Metres from shop', 'Late reason', 'Fixed by', 'Punched on phone at', 'Why fixed'],
+    punches.map((p) => [p.date, name.get(p.userId), p.kind, p.time, p.distanceMeters ?? '', p.lateReason ?? '',
+      p.editedByUserId ? name.get(p.editedByUserId) ?? 'Owner' : '', p.editedByUserId ? p.originalTime ?? 'Added by owner' : '', p.editReason ?? '']));
   const markName = (m: { status: string; half: boolean }) => (m.status === 'HalfDay' ? 'Half day' : m.status === 'Leave' && m.half ? 'Leave (half day)' : m.status);
   sheet('Owner marks', ['Date', 'Name', 'Mark', 'Note', 'Marked by'], marks.map((m) => [m.date, name.get(m.userId), markName(m), m.note ?? '', name.get(m.byUserId) ?? '']));
   sheet('Payslips', ['Month', 'Name', 'Gross (Rs)', 'Paid days', 'Unpaid days', 'Unpaid cut (Rs)', 'Prof. tax (Rs)', 'Advance repaid (Rs)', 'Claims paid back (Rs)', 'Overtime (hours)', 'Overtime pay (Rs)', 'Net (Rs)', 'Status'],

@@ -44,6 +44,10 @@ const owner = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, ro
 const ravi = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: 'Ravi Kumar' } });
 const meena = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: 'Meena Pillai' } });
 const prevMonth = prev.toISOString().slice(0, 7);
+// A punch the owner fixed: Ravi's phone died on one day last month, so his Out was added by hand at 18:30.
+const raviOut = await prisma.punch.findFirstOrThrow({ where: { userId: ravi.id, kind: 'Out', date: { startsWith: prevMonth } }, orderBy: { date: 'desc' } });
+await prisma.punch.update({ where: { id: raviOut.id }, data: { time: '18:30', distanceMeters: null, accuracyMeters: null, editedByUserId: owner.id, editReason: 'Phone died, left at 18:30 (demo)', editedAt: new Date() } });
+await prisma.auditEvent.create({ data: { businessId: b.id, byUserId: owner.id, action: 'punch.fix', detail: `Ravi Kumar ${raviOut.date}: Out added 18:30 (Phone died, left at 18:30 (demo))` } });
 await prisma.advance.create({ data: { businessId: b.id, userId: ravi.id, amountMinor: 600_000, monthlyRepayMinor: 200_000, startMonth: prevMonth, reason: 'Sister’s wedding',
   status: 'Active', requestedBy: 'Owner', givenOn: `${prevMonth}-05`, decidedByUserId: owner.id } });
 await prisma.advance.create({ data: { businessId: b.id, userId: meena.id, amountMinor: 300_000, monthlyRepayMinor: 100_000, startMonth: nextMonth(today.slice(0, 7)),

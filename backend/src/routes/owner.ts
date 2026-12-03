@@ -12,7 +12,7 @@ import { sendInvoice } from '../lib/invoice.js';
 import { claimListSelect, claimView, payMonthFor, sendPhoto } from '../lib/claims.js';
 import { holidayMap, savedMonths } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveView, overBalance, writeLeaveMarks } from '../lib/leaves.js';
-import { addMinutes, hoursText, leaveRangeProblem, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, rupees, timeNowIst, todayIst } from '../lib/rules.js';
+import { addMinutes, hoursText, leaveRangeProblem, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { business, dayBoard, monthDays, salaries } from '../lib/service.js';
 import { isoDate, isoMonth } from '../lib/validate.js';
 
@@ -89,6 +89,51 @@ owner.post('/marks', async (req, res) => {
     update: { status: body.data.status, note: body.data.note, byUserId: req.user!.id, leaveTypeId: null, leaveRequestId: null, half: false } });
   await audit(u.businessId, req.user!.id, 'mark', `${u.name} ${body.data.date}: ${body.data.status}`);
   res.json({ ok: true });
+});
+
+// ---- Punch corrections: the owner fixes or adds a day's punch times, with a reason, before that payslip is saved ----
+const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional();
+owner.get('/punches', async (req, res) => {
+  const date = isoDate.safeParse(req.query.date).data;
+  const userId = typeof req.query.userId === 'string' ? req.query.userId : '';
+  if (!date) return res.status(400).json({ error: 'Pick a day.' });
+  const u = await prisma.user.findFirst({ where: { id: userId, businessId: req.user!.businessId, role: 'Staff' } });
+  if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
+  const list = await prisma.punch.findMany({ where: { userId: u.id, date } });
+  const locked = Boolean(await prisma.payslip.findFirst({ where: { userId: u.id, month: date.slice(0, 7), status: 'Released' } }));
+  res.json({ date, locked, punches: PUNCH_KINDS.map((kind) => { const p = list.find((x) => x.kind === kind);
+    return { kind, time: p?.time ?? null, distanceMeters: p?.distanceMeters ?? null, fixed: Boolean(p?.editedByUserId), originalTime: p?.originalTime ?? null, reason: p?.editReason ?? null }; }) });
+});
+
+owner.put('/punches', async (req, res) => {
+  const body = z.object({ userId: z.string(), date: isoDate, times: z.object({ In: clock, LunchOut: clock, LunchIn: clock, Out: clock }), reason: z.string().trim().max(200) }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Times should look like 09:30.' });
+  const { userId, date, times, reason } = body.data;
+  if (reason.replace(/\W/g, '').length < 3) return res.status(400).json({ error: 'Say why you’re changing the times, like “forgot to punch out”.' });
+  const u = await prisma.user.findFirst({ where: { id: userId, businessId: req.user!.businessId, role: 'Staff' } });
+  if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
+  const problem = punchTimesProblem(times, { date, today: todayIst(), now: timeNowIst(), joiningDate: u.joiningDate });
+  if (problem) return res.status(400).json({ error: problem });
+  if (await prisma.payslip.findFirst({ where: { userId: u.id, month: date.slice(0, 7), status: 'Released' } })) return res.status(409).json({ error: `${u.name}’s payslip for this month is already saved, so this day can’t change.` });
+  const have = await prisma.punch.findMany({ where: { userId: u.id, date } });
+  const changes = punchChanges(Object.fromEntries(have.map((p) => [p.kind, p.time])), times);
+  if (!changes.length) return res.status(400).json({ error: 'Nothing changed.' });
+  const by = { editedByUserId: req.user!.id, editReason: reason, editedAt: new Date() };
+  try { await prisma.$transaction(async (tx) => {
+    for (const c of changes) {
+      const p = have.find((x) => x.kind === c.kind);
+      if (!c.to) await tx.punch.delete({ where: { id: p!.id } });
+      // The staff member's own time is kept the first time the owner changes it (null if the owner added the punch).
+      else if (p) await tx.punch.update({ where: { id: p.id }, data: { time: c.to, ...by, originalTime: p.originalTime ?? (p.editedByUserId ? null : p.time) } });
+      else await tx.punch.create({ data: { businessId: u.businessId, userId: u.id, date, kind: c.kind, time: c.to, ...by } });
+    }
+  }); } catch (e) {
+    // The staff member punched (or another fix landed) between reading and saving: nothing was written.
+    if ((e as { code?: string }).code === 'P2002' || (e as { code?: string }).code === 'P2025') return res.status(409).json({ error: `${u.name}’s punches changed just now. Open the day again and redo the fix.` });
+    throw e;
+  }
+  await audit(u.businessId, req.user!.id, 'punch.fix', `${u.name} ${date}: ${changes.map(punchChangeText).join('; ')} (${reason})`);
+  res.json({ ok: true, changes });
 });
 
 const staffBody = z.object({ name: z.string().trim().min(2).max(60), mobile: z.string(), designation: z.string().trim().max(40).optional(),

@@ -191,6 +191,38 @@ export function hoursText(minutes: number): string {
   return [h ? `${h}h` : '', m ? `${m}m` : ''].filter(Boolean).join(' ') || '0h';
 }
 
+// ---- Punch corrections ----------------------------------------------------------------------------------------
+// The owner can fix a day's punch times (forgot to punch Out, phone was dead, tapped In twice late). The whole day
+// is sent at once, so the order can be checked as a set.
+
+export const PUNCH_KINDS = ['In', 'LunchOut', 'LunchIn', 'Out'] as const;
+export type PunchKind = (typeof PUNCH_KINDS)[number];
+export type PunchTimes = Partial<Record<PunchKind, string | null>>;
+export const isClockTime = (s: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+const PUNCH_WORDS: Record<PunchKind, string> = { In: 'In', LunchOut: 'Lunch out', LunchIn: 'Back from lunch', Out: 'Out' };
+
+/** Why a corrected day can't be saved, or null. Times must run In → Lunch out → Back from lunch → Out, and can't be in the future. */
+export function punchTimesProblem(times: PunchTimes, ctx: { date: string; today: string; now: string; joiningDate?: string | null }): string | null {
+  if (ctx.date > ctx.today) return 'Punch times can only be fixed for today or earlier.';
+  if (ctx.joiningDate && ctx.date < ctx.joiningDate) return 'That day is before this person joined.';
+  const set = PUNCH_KINDS.filter((k) => times[k]);
+  for (const k of set) if (!isClockTime(times[k]!)) return `${PUNCH_WORDS[k]} time should look like 09:30.`;
+  if (set.length && !times.In) return 'Add the In time first. Lunch and Out come after it.';
+  if (times.LunchIn && !times.LunchOut) return 'Add the Lunch out time too, or clear Back from lunch.';
+  for (let i = 1; i < set.length; i++) {
+    if (times[set[i]]! <= times[set[i - 1]]!) return `${PUNCH_WORDS[set[i]]} (${times[set[i]]}) has to be after ${PUNCH_WORDS[set[i - 1]]} (${times[set[i - 1]]}).`;
+  }
+  if (ctx.date === ctx.today) { const later = set.find((k) => times[k]! > ctx.now); if (later) return `${PUNCH_WORDS[later]} (${times[later]}) is later than now.`; }
+  return null;
+}
+
+/** What changed between the old and new times of a day, for the audit log: "Out added 18:30; In 09:40 → 09:10". */
+export function punchChanges(before: PunchTimes, after: PunchTimes): { kind: PunchKind; from: string | null; to: string | null }[] {
+  return PUNCH_KINDS.map((kind) => ({ kind, from: before[kind] ?? null, to: after[kind] ?? null })).filter((c) => c.from !== c.to);
+}
+export const punchChangeText = (c: { kind: PunchKind; from: string | null; to: string | null }) =>
+  c.from == null ? `${PUNCH_WORDS[c.kind]} added ${c.to}` : c.to == null ? `${PUNCH_WORDS[c.kind]} ${c.from} removed` : `${PUNCH_WORDS[c.kind]} ${c.from} → ${c.to}`;
+
 // ---- Advances and loans -------------------------------------------------------------------------------------
 // An advance is money the business gives a staff member before payday. It is paid back by a fixed amount taken
 // from each month's salary, starting in a chosen month, until nothing is left.

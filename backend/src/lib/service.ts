@@ -29,6 +29,8 @@ export async function dayBoard(b: Business, date: string) {
       id: u.id, name: u.name, designation: u.designation, mobile: u.mobile,
       timeIn, lateReason: mine.find((p) => p.kind === 'In')?.lateReason ?? null,
       punches: Object.fromEntries(mine.map((p) => [p.kind, p.time])),
+      // Punches the owner fixed or added by hand (shown as "fixed" so nobody mistakes them for a phone punch).
+      fixed: mine.filter((p) => p.editedByUserId).map((p) => p.kind),
       status: dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: b.shiftStart, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status, holiday }),
       markedByOwner: Boolean(mark), note: mark?.note ?? null,
     };

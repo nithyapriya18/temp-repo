@@ -7,7 +7,7 @@ import { StaffClaims } from './Claims';
 import { StaffLeaves } from './Leaves';
 
 interface Today { date: string; now: string; shiftStart: string; graceMinutes: number; radiusMeters: number; hasLocation: boolean; businessName: string;
-  punches: Record<string, { time: string; distance: number | null }>; next: 'In' | 'LunchOut' | 'LunchIn' | 'Out' | null; mark: string | null; markHalf?: boolean;
+  punches: Record<string, { time: string; distance: number | null; fixedByOwner?: boolean }>; next: 'In' | 'LunchOut' | 'LunchIn' | 'Out' | null; mark: string | null; markHalf?: boolean;
   holiday: string | null; nextHoliday: { date: string; name: string } | null }
 
 const STEP: Record<string, { title: string; button: string; done: string }> = {
@@ -87,7 +87,7 @@ export function StaffHome({ me }: { me: Me }) {
             </div>
             <div className="grow row" style={{ paddingBottom: 14, alignItems: 'flex-start' }}>
               <span className="grow" style={{ fontWeight: 600, color: done || isNow ? 'var(--ink)' : 'var(--muted)' }}>{STEP[k].title}</span>
-              <span className="num meta">{done ? short(done.time) : isNow ? 'Next' : ''}</span>
+              <span className="num meta">{done ? `${short(done.time)}${done.fixedByOwner ? ' · set by owner' : ''}` : isNow ? 'Next' : ''}</span>
             </div>
           </div>
         );

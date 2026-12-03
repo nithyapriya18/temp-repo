@@ -9,7 +9,7 @@ import { HolidaysCard } from './Holidays';
 import { LeaveTypesCard, OwnerLeaves } from './Leaves';
 
 type Status = 'Present' | 'Late' | 'HalfDay' | 'Leave' | 'Absent' | 'Off' | 'Holiday' | 'NotYet';
-interface Person { id: string; name: string; designation: string | null; mobile: string; timeIn: string | null; lateReason: string | null; status: Status; markedByOwner: boolean; note: string | null; punches: Record<string, string> }
+interface Person { id: string; name: string; designation: string | null; mobile: string; timeIn: string | null; lateReason: string | null; status: Status; markedByOwner: boolean; note: string | null; punches: Record<string, string>; fixed?: string[] }
 
 const shiftDate = (iso: string, days: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
 const shiftMonth = (m: string, n: number) => { const d = new Date(`${m}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
@@ -37,7 +37,42 @@ function MarkSheet({ person, date, onClose, onSaved }: { person: Person; date: s
       {person.markedByOwner && <button className="link" onClick={() => save('Clear')}>Remove my mark and go by the punch</button>}
       <p className="meta" style={{ margin: 0 }}>Your mark is saved with your name and wins over the punch. It changes this month’s salary.</p>
       {error && <div className="error">{error}</div>}
+      <PunchFix person={person} date={date} onSaved={() => { onSaved(); onClose(); }} />
     </Sheet>
+  );
+}
+
+const PUNCH_FIELDS = [['In', 'In'], ['LunchOut', 'Lunch out'], ['LunchIn', 'Back from lunch'], ['Out', 'Out']] as const;
+
+/** Fix or add a day's punch times (forgot to punch Out, phone died). Needs a reason; saved in the log with the owner's name. */
+function PunchFix({ person, date, onSaved }: { person: Person; date: string; onSaved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [times, setTimes] = useState<Record<string, string>>(() => Object.fromEntries(PUNCH_FIELDS.map(([k]) => [k, person.punches[k] ?? ''])));
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const fixed = new Set(person.fixed ?? []);
+  const summary = PUNCH_FIELDS.filter(([k]) => person.punches[k]).map(([k, label]) => `${label} ${short(person.punches[k])}${fixed.has(k) ? ' (fixed)' : ''}`).join(' · ');
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setError('');
+    try {
+      await api('/owner/punches', { userId: person.id, date, reason, times: Object.fromEntries(PUNCH_FIELDS.map(([k]) => [k, times[k] || null])) }, 'PUT');
+      onSaved();
+    } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="stack" style={{ gap: 8, borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+      <div className="row"><span className="grow meta">{summary || 'No punches this day'}</span>{!open && <button className="link" onClick={() => setOpen(true)}>Fix punch times</button>}</div>
+      {open && <form className="stack" style={{ gap: 8 }} onSubmit={submit}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          {PUNCH_FIELDS.map(([k, label]) => <label key={k} className="field"><span>{label}</span><input type="time" value={times[k]} onChange={(e) => setTimes({ ...times, [k]: e.target.value })} /></label>)}
+        </div>
+        <p className="meta" style={{ margin: 0 }}>Empty a box to remove that punch. Late, overtime and salary follow the new times.</p>
+        <label className="field"><span>Why are you changing it?</span><input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} placeholder="Forgot to punch out, left at 6:30" required /></label>
+        {error && <div className="error" role="alert">{error}</div>}
+        <button className="btn" disabled={busy}>{busy ? 'Saving…' : 'Save times'}</button>
+      </form>}
+    </div>
   );
 }
 

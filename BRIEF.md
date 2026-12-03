@@ -84,6 +84,12 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   days ÷ shift hours. Overtime pay is added on top and counts towards the professional tax slab. Month grid: a dot on each overtime day plus an
   OT column. Salary row "OT 3h +₹450". Staff My pay shows overtime this month. Payslip PDF, Excel and WhatsApp include it, and it's fixed
   once the payslip is saved. Demo: 1.5×, Faisal stays late, Kiran worked a Sunday. 170 tests.
+- 3 Dec (night build, round 15): owner punch corrections. On Today (any past day), tap a name → "Fix punch times":
+  change, add or clear In / Lunch out / Back from lunch / Out, with a reason (required). Times must run in order, can't
+  be in the future, and can't be before joining. Late, overtime and salary follow the new times. The staff member's
+  own phone time is kept, the audit log says "In 10:30 → 09:30; Out added 20:30 (reason)", staff see "set by owner"
+  on My day, and Excel's Punches sheet has Fixed by / Punched on phone at / Why fixed. Locked once that month's
+  payslip is saved. Demo: Ravi's Out on one day last month was added by the owner. 183 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

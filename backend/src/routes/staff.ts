@@ -22,7 +22,7 @@ staff.get('/today', async (req, res) => {
   const date = todayIst();
   const punches = await prisma.punch.findMany({ where: { userId: req.user!.id, date } });
   const mark = await prisma.dayMark.findUnique({ where: { userId_date: { userId: req.user!.id, date } } });
-  const done = Object.fromEntries(punches.map((p) => [p.kind, { time: p.time, distance: p.distanceMeters }]));
+  const done = Object.fromEntries(punches.map((p) => [p.kind, { time: p.time, distance: p.distanceMeters, fixedByOwner: Boolean(p.editedByUserId) }]));
   const next = ORDER.find((k) => !done[k]) ?? null;
   // The next holidays, today's first if there is one. Punching on a holiday still works (holiday work is recorded).
   const coming = await upcomingHolidays(b.id, date, 2);

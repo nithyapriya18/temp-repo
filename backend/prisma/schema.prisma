@@ -92,6 +92,11 @@ model Punch {
   accuracyMeters Int?
   lateReason     String?
   createdAt      DateTime @default(now())
+  /// Set when the owner fixed or added this punch: who, why, when, and the time the staff member punched (null if the owner added it).
+  editedByUserId String?
+  editReason     String?
+  editedAt       DateTime?
+  originalTime   String?
 
   business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
