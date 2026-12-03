@@ -98,6 +98,12 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   shift moves its people back to the main shift. Saved payslips don't change. Audited; Excel has a Shift column on
   Staff and a Shifts sheet. Demo: Imran works the Evening shift (12:00–21:00). 195 tests. Night shifts (past
   midnight) are not supported yet.
+- 3 Dec (night build, round 17): PF and ESI switches. Settings → PF and ESI (both off by default). PF takes 12% of
+  earned salary (overtime left out) on at most Rs 15,000, so at most Rs 1,800; ESI takes 0.75% of pay including
+  overtime for monthly salaries up to Rs 21,000 (rounded up to the rupee). The employer shares (12%, 3.25%) are worked
+  out and shown, not taken from pay. The owner can leave one person out from their Staff page. Salary rows, payslip
+  PDF, the release audit line and Excel (Staff PF/ESI columns, four Payslips columns) show them; saved payslips keep
+  them. Demo: both on, Kiran left out of PF, Priya above the ESI limit. Test Postgres ports moved to 453xx. 210 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

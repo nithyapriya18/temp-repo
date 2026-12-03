@@ -183,7 +183,8 @@ export function OwnerMonth() {
   </>;
 }
 
-interface SalaryRow { userId: string; name: string; mobile: string; monthlyMinor: number; released: boolean; payslipId: string | null; netMinor: number; paidDays: number; unpaidDays: number; unpaidDeductionMinor: number; professionalTaxMinor: number; advanceDeductionMinor: number; reimbursementMinor: number; overtimeMinutes: number; overtimeMinor: number }
+interface SalaryRow { userId: string; name: string; mobile: string; monthlyMinor: number; released: boolean; payslipId: string | null; netMinor: number; paidDays: number; unpaidDays: number; unpaidDeductionMinor: number; professionalTaxMinor: number; advanceDeductionMinor: number; reimbursementMinor: number; overtimeMinutes: number; overtimeMinor: number;
+  pfMinor?: number; esiMinor?: number; pfEmployerMinor?: number; esiEmployerMinor?: number }
 
 export function OwnerSalaries() {
   const [month, setMonth] = useState<string | null>(null);
@@ -199,6 +200,8 @@ export function OwnerSalaries() {
   };
   const waText = (r: SalaryRow) => encodeURIComponent(`Hello ${r.name.split(' ')[0]}, your ${monthName(data.month)} salary from ${data.businessName} is ${rupees(r.netMinor)} (${r.paidDays} paid days${r.unpaidDays ? `, ${r.unpaidDays} unpaid` : ''}${r.overtimeMinor ? `, including ${rupees(r.overtimeMinor)} for ${hours(r.overtimeMinutes)} overtime` : ''}${r.reimbursementMinor ? `, including ${rupees(r.reimbursementMinor)} for bills you paid` : ''}). Your payslip is in Roll Call under My pay.`);
   const pending = data.rows.filter((r) => !r.released);
+  // PF and ESI the business pays on top of the salaries above (not taken from anyone's pay).
+  const employerMinor = data.rows.reduce((s, r) => s + (r.pfEmployerMinor ?? 0) + (r.esiEmployerMinor ?? 0), 0);
   return <>
     <div className="band stack" style={{ gap: 6, marginTop: -16 }}>
       <div style={{ height: 10 }} />
@@ -209,6 +212,7 @@ export function OwnerSalaries() {
       </div>
       <div className="big-money">{rupees(data.totalMinor)}</div>
       <div style={{ fontSize: 13, opacity: .85 }}>{data.finished ? `${data.rows.length - pending.length} of ${data.rows.length} payslips saved` : 'Month not over yet: figures so far'}</div>
+      {employerMinor > 0 && <div style={{ fontSize: 13, opacity: .85 }}>Plus {rupees(employerMinor)} employer PF/ESI you pay on top</div>}
     </div>
     {msg && <div className="okmsg">{msg}</div>}
     {err && <div className="error">{err}</div>}
@@ -217,7 +221,7 @@ export function OwnerSalaries() {
       <div key={r.userId} className="card row" style={{ padding: 12 }}>
         <div className="grow">
           <div style={{ fontWeight: 600 }}>{r.name}</div>
-          <div className="meta">{r.paidDays} days paid{r.unpaidDays ? <> · <span style={{ whiteSpace: 'nowrap' }}>{r.unpaidDays} unpaid (−{rupees(r.unpaidDeductionMinor)})</span></> : null}{r.overtimeMinutes ? <> · <span style={{ whiteSpace: 'nowrap' }}>OT {hours(r.overtimeMinutes)}{r.overtimeMinor ? ` +${rupees(r.overtimeMinor)}` : ' (not paid)'}</span></> : null}{r.professionalTaxMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PT −{rupees(r.professionalTaxMinor)}</span></> : null}{r.advanceDeductionMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Advance −{rupees(r.advanceDeductionMinor)}</span></> : null}{r.reimbursementMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Bills +{rupees(r.reimbursementMinor)}</span></> : null}</div>
+          <div className="meta">{r.paidDays} days paid{r.unpaidDays ? <> · <span style={{ whiteSpace: 'nowrap' }}>{r.unpaidDays} unpaid (−{rupees(r.unpaidDeductionMinor)})</span></> : null}{r.overtimeMinutes ? <> · <span style={{ whiteSpace: 'nowrap' }}>OT {hours(r.overtimeMinutes)}{r.overtimeMinor ? ` +${rupees(r.overtimeMinor)}` : ' (not paid)'}</span></> : null}{r.professionalTaxMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PT −{rupees(r.professionalTaxMinor)}</span></> : null}{r.pfMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PF −{rupees(r.pfMinor)}</span></> : null}{r.esiMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>ESI −{rupees(r.esiMinor)}</span></> : null}{r.advanceDeductionMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Advance −{rupees(r.advanceDeductionMinor)}</span></> : null}{r.reimbursementMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Bills +{rupees(r.reimbursementMinor)}</span></> : null}</div>
         </div>
         <div style={{ textAlign: 'right' }}>
           <div className="num" style={{ fontWeight: 700 }}>{rupees(r.netMinor)}</div>
@@ -235,11 +239,14 @@ export function OwnerSalaries() {
   </>;
 }
 
-interface StaffRow { id: string; name: string; mobile: string; designation: string | null; monthlySalaryMinor: number | null; joiningDate: string | null; active: boolean; mustChangePassword: boolean; shiftId: string | null; shiftName: string | null }
+interface StaffRow { id: string; name: string; mobile: string; designation: string | null; monthlySalaryMinor: number | null; joiningDate: string | null; active: boolean; mustChangePassword: boolean; shiftId: string | null; shiftName: string | null;
+  noPf?: boolean; noEsi?: boolean }
 interface ShiftOption { id: string; name: string; hours: string }
+/** Which of PF / ESI the business takes (the staff form shows a "leave out" choice only for those). */
+type Statutory = { pf: boolean; esi: boolean };
 
 export function OwnerStaff() {
-  const { data, error, load } = useLoad<{ people: StaffRow[]; shifts: ShiftOption[] }>('/owner/staff');
+  const { data, error, load } = useLoad<{ people: StaffRow[]; shifts: ShiftOption[]; pfEnabled?: boolean; esiEnabled?: boolean }>('/owner/staff');
   const [editing, setEditing] = useState<StaffRow | 'new' | null>(null);
   const [issued, setIssued] = useState<{ name: string; mobile: string; tempPassword: string } | null>(null);
   if (error) return <div className="error">{error}</div>;
@@ -253,7 +260,7 @@ export function OwnerStaff() {
         <span className="num">{p.monthlySalaryMinor != null ? rupees(p.monthlySalaryMinor) : 'No salary'}</span>
       </button>
     ))}
-    {editing && <StaffForm person={editing === 'new' ? null : editing} shifts={data.shifts ?? []} onClose={() => setEditing(null)} onSaved={(i) => { setEditing(null); if (i) setIssued(i); load(); }} />}
+    {editing && <StaffForm person={editing === 'new' ? null : editing} shifts={data.shifts ?? []} statutory={{ pf: Boolean(data.pfEnabled), esi: Boolean(data.esiEnabled) }} onClose={() => setEditing(null)} onSaved={(i) => { setEditing(null); if (i) setIssued(i); load(); }} />}
     {issued && (
       <Sheet title={`Give ${issued.name.split(' ')[0]} this sign-in`} onClose={() => setIssued(null)}>
         <div className="card stack">
@@ -267,13 +274,17 @@ export function OwnerStaff() {
   </>;
 }
 
-function StaffForm({ person, shifts, onClose, onSaved }: { person: StaffRow | null; shifts: ShiftOption[]; onClose: () => void; onSaved: (issued?: { name: string; mobile: string; tempPassword: string }) => void }) {
+function StaffForm({ person, shifts, statutory, onClose, onSaved }: { person: StaffRow | null; shifts: ShiftOption[]; statutory: Statutory; onClose: () => void; onSaved: (issued?: { name: string; mobile: string; tempPassword: string }) => void }) {
   const [f, setF] = useState({ name: person?.name ?? '', mobile: person?.mobile ?? '', designation: person?.designation ?? '', salary: person?.monthlySalaryMinor != null ? String(person.monthlySalaryMinor / 100) : '', joiningDate: person?.joiningDate ?? '',
     shiftId: person?.shiftId ?? '' });
+  const [takePf, setTakePf] = useState(!person?.noPf);
+  const [takeEsi, setTakeEsi] = useState(!person?.noEsi);
   const [error, setError] = useState('');
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const body = () => ({ name: f.name, mobile: f.mobile, designation: f.designation || undefined, monthlySalaryRupees: f.salary ? Math.round(Number(f.salary)) : undefined, joiningDate: f.joiningDate || undefined,
-    ...(shifts.length ? { shiftId: f.shiftId || null } : {}) });
+    ...(shifts.length ? { shiftId: f.shiftId || null } : {}), ...(statutory.pf ? { noPf: !takePf } : {}), ...(statutory.esi ? { noEsi: !takeEsi } : {}) });
+  // ESI only covers monthly salaries up to Rs 21,000; above that it is never taken, so say so instead of a dead switch.
+  const esiTooHigh = Number(f.salary) > 21000;
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setError('');
     try {
@@ -298,6 +309,8 @@ function StaffForm({ person, shifts, onClose, onSaved }: { person: StaffRow | nu
           </select>
         </label>}
         {person && f.shiftId !== (person.shiftId ?? '') && <p className="meta" style={{ margin: 0 }}>Late and overtime this month (and any month without saved payslips) will follow the new shift.</p>}
+        {statutory.pf && <label className="row" style={{ gap: 8 }}><input id="staffPf" type="checkbox" checked={takePf} onChange={(e) => setTakePf(e.target.checked)} />Take PF from their salary (12%)</label>}
+        {statutory.esi && <label className="row" style={{ gap: 8 }}><input id="staffEsi" type="checkbox" checked={takeEsi} onChange={(e) => setTakeEsi(e.target.checked)} />Take ESI from their salary (0.75%){esiTooHigh && takeEsi ? <span className="meta"> · not taken above ₹21,000 a month</span> : null}</label>}
         {error && <div className="error">{error}</div>}
         <button className="btn">{person ? 'Save' : 'Add and get sign-in'}</button>
         {person && <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -310,6 +323,27 @@ function StaffForm({ person, shifts, onClose, onSaved }: { person: StaffRow | nu
 }
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** PF and ESI switches. Each one saves on tap; saved payslips never change. */
+function StatutoryCard({ pf, esi, onSaved }: { pf: boolean; esi: boolean; onSaved: () => void }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const flip = async (key: 'pfEnabled' | 'esiEnabled', on: boolean) => {
+    setBusy(true); setError('');
+    try { await api('/owner/business', { [key]: on }, 'PATCH'); onSaved(); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card stack">
+      <h2>PF and ESI</h2>
+      <label className="row" style={{ gap: 8 }}><input id="pfEnabled" type="checkbox" checked={pf} disabled={busy} onChange={(e) => flip('pfEnabled', e.target.checked)} />
+        <span><b>Provident fund (PF)</b><br /><span className="meta">12% of each person’s earned salary, on at most ₹15,000 a month (so at most ₹1,800). You pay the same again on top.</span></span></label>
+      <label className="row" style={{ gap: 8 }}><input id="esiEnabled" type="checkbox" checked={esi} disabled={busy} onChange={(e) => flip('esiEnabled', e.target.checked)} />
+        <span><b>ESI</b><br /><span className="meta">For people earning ₹21,000 a month or less: 0.75% of their pay including overtime. You pay 3.25% on top.</span></span></label>
+      <p className="meta" style={{ margin: 0 }}>Taken from salaries not yet saved. You can leave one person out from their page under Staff. Check the rates with your accountant: Roll Call works them out but doesn’t file them.</p>
+      {error && <div className="error">{error}</div>}
+    </div>
+  );
+}
 
 export function OwnerSettings({ me, onSaved }: { me: Me; onSaved: () => void }) {
   const b = me.business!;
@@ -360,6 +394,7 @@ export function OwnerSettings({ me, onSaved }: { me: Me; onSaved: () => void }) 
       <p className="meta" style={{ margin: 0 }}>Shift length is In to Out, lunch included. Staying 30 minutes or more past it is overtime, counted in 15-minute steps. Any work on the weekly off or a holiday is all overtime. Saved payslips don’t change.</p>
       <button className="btn">Save</button>
     </form>
+    <StatutoryCard pf={Boolean(b.pfEnabled)} esi={Boolean(b.esiEnabled)} onSaved={onSaved} />
     <ShiftsCard graceMinutes={b.graceMinutes} />
     <LeaveTypesCard />
     <HolidaysCard />

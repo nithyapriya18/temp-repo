@@ -23,6 +23,9 @@ model Business {
   shiftMinutes     Int      @default(540)
   /// Overtime pay as a multiple of the hourly rate: 0 (recorded, not paid), 1, 1.5 or 2.
   overtimeRate     Float    @default(0)
+  /// Take PF (12% of earned salary up to Rs 15,000) and ESI (0.75%, salaries up to Rs 21,000) from salaries. Off by default.
+  pfEnabled        Boolean  @default(false)
+  esiEnabled       Boolean  @default(false)
   /// What goes on Roll Call's invoices to this business (name defaults to the business name).
   billingName      String?
   billingGstin     String?
@@ -87,6 +90,9 @@ model User {
   active             Boolean   @default(true)
   /// The shift this person works; null = the business's main shift. Deleting a shift moves its people back to the main one.
   shiftId            String?
+  /// Left out of PF / ESI even when the business has it on (e.g. not enrolled).
+  noPf               Boolean   @default(false)
+  noEsi              Boolean   @default(false)
   createdAt          DateTime  @default(now())
 
   business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
@@ -160,6 +166,11 @@ model Payslip {
   unpaidDays           Float
   unpaidDeductionMinor Int
   professionalTaxMinor Int
+  /// Employee PF and ESI taken from this salary, and what the employer paid on top (not taken from the salary).
+  pfMinor              Int       @default(0)
+  esiMinor             Int       @default(0)
+  pfEmployerMinor      Int       @default(0)
+  esiEmployerMinor     Int       @default(0)
   advanceDeductionMinor Int      @default(0)
   /// Approved expense claims paid back with this salary (added, not taken off).
   reimbursementMinor   Int       @default(0)

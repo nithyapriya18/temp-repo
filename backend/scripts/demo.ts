@@ -38,7 +38,9 @@ for (const [name, designation, salary] of people) {
   }
 }
 // Overtime: paid at time and a half here. Kiran also worked four hours on a Sunday last month (all of it overtime).
-await prisma.business.update({ where: { id: b.id }, data: { overtimeRate: 1.5 } });
+// PF and ESI are on. Priya (₹26,000) is above the ESI limit, so only PF comes off her pay; Kiran isn't enrolled in PF.
+await prisma.business.update({ where: { id: b.id }, data: { overtimeRate: 1.5, pfEnabled: true, esiEnabled: true } });
+await prisma.user.updateMany({ where: { businessId: b.id, name: 'Kiran Desai' }, data: { noPf: true } });
 const kiran0 = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: 'Kiran Desai' } });
 const prevSunday = datesOfMonth(prev.toISOString().slice(0, 7)).find((d) => weekday(d) === 0)!;
 await prisma.punch.createMany({ data: [{ businessId: b.id, userId: kiran0.id, date: prevSunday, kind: 'In', time: '10:00', distanceMeters: 25, accuracyMeters: 15 },

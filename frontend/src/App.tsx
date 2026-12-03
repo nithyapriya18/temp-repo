@@ -7,7 +7,7 @@ import { Icon } from './ui';
 
 export interface Me {
   user: { id: string; role: 'Owner' | 'Staff'; name: string; mustChangePassword: boolean } | null;
-  business?: { name: string; hasLocation: boolean; shiftStart: string; graceMinutes: number; weeklyOff: number; radiusMeters: number; paidLeavePerYear: number; shiftMinutes?: number; overtimeRate?: number };
+  business?: { name: string; hasLocation: boolean; shiftStart: string; graceMinutes: number; weeklyOff: number; radiusMeters: number; paidLeavePerYear: number; shiftMinutes?: number; overtimeRate?: number; pfEnabled?: boolean; esiEnabled?: boolean };
 }
 
 const OWNER_TABS = [['today', 'Today', 'today'], ['month', 'Month', 'calendar'], ['salaries', 'Salaries', 'rupee'], ['staff', 'Staff', 'people'], ['settings', 'Settings', 'gear']] as const;

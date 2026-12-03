@@ -193,7 +193,9 @@ owner.delete('/shifts/:id', async (req, res) => {
 const staffBody = z.object({ name: z.string().trim().min(2).max(60), mobile: z.string(), designation: z.string().trim().max(40).optional(),
   monthlySalaryRupees: z.number().int().min(0).max(10_000_000).optional(), joiningDate: isoDate.optional(),
   /** null = the main shift. */
-  shiftId: z.string().nullable().optional() });
+  shiftId: z.string().nullable().optional(),
+  /** Left out of PF / ESI (only matters when the business has it on). */
+  noPf: z.boolean().optional(), noEsi: z.boolean().optional() });
 
 /** The shift id is one of this business's shifts (or null for the main shift); undefined = not given. */
 async function checkShiftId(businessId: string, shiftId: string | null | undefined) {
@@ -202,11 +204,11 @@ async function checkShiftId(businessId: string, shiftId: string | null | undefin
 }
 
 owner.get('/staff', async (req, res) => {
-  const [people, shifts] = await Promise.all([prisma.user.findMany({ where: { businessId: req.user!.businessId, role: 'Staff' }, orderBy: [{ active: 'desc' }, { name: 'asc' }] }),
-    listShifts(req.user!.businessId)]);
-  res.json({ shifts: shifts.map((s) => ({ id: s.id, name: s.name, hours: shiftHoursText(s) })),
+  const [people, shifts, b] = await Promise.all([prisma.user.findMany({ where: { businessId: req.user!.businessId, role: 'Staff' }, orderBy: [{ active: 'desc' }, { name: 'asc' }] }),
+    listShifts(req.user!.businessId), business(req.user!.businessId)]);
+  res.json({ pfEnabled: b.pfEnabled, esiEnabled: b.esiEnabled, shifts: shifts.map((s) => ({ id: s.id, name: s.name, hours: shiftHoursText(s) })),
     people: people.map((p) => ({ id: p.id, name: p.name, mobile: p.mobile, designation: p.designation, monthlySalaryMinor: p.monthlySalaryMinor, joiningDate: p.joiningDate, active: p.active, mustChangePassword: p.mustChangePassword,
-      shiftId: p.shiftId, shiftName: shifts.find((s) => s.id === p.shiftId)?.name ?? null })) });
+      shiftId: p.shiftId, shiftName: shifts.find((s) => s.id === p.shiftId)?.name ?? null, noPf: p.noPf, noEsi: p.noEsi })) });
 });
 
 owner.post('/staff', async (req, res) => {
@@ -219,7 +221,7 @@ owner.post('/staff', async (req, res) => {
   const password = tempPassword();
   const u = await prisma.user.create({ data: { businessId: req.user!.businessId, name: body.data.name, mobile, designation: body.data.designation,
     monthlySalaryMinor: body.data.monthlySalaryRupees != null ? body.data.monthlySalaryRupees * 100 : null, joiningDate: body.data.joiningDate ?? todayIst(),
-    shiftId: body.data.shiftId ?? null, passwordHash: await hashPassword(password), mustChangePassword: true } });
+    shiftId: body.data.shiftId ?? null, noPf: body.data.noPf ?? false, noEsi: body.data.noEsi ?? false, passwordHash: await hashPassword(password), mustChangePassword: true } });
   await audit(u.businessId, req.user!.id, 'staff.add', u.name);
   res.status(201).json({ id: u.id, mobile, tempPassword: password });
 });
@@ -234,11 +236,15 @@ owner.patch('/staff/:id', async (req, res) => {
   if (!(await checkShiftId(u.businessId, body.data.shiftId))) return res.status(400).json({ error: 'Pick one of your shifts.' });
   await prisma.user.update({ where: { id: u.id }, data: { name: body.data.name, mobile: mobile ?? undefined, designation: body.data.designation, joiningDate: body.data.joiningDate, active: body.data.active,
     monthlySalaryMinor: body.data.monthlySalaryRupees != null ? body.data.monthlySalaryRupees * 100 : undefined, shiftId: body.data.shiftId,
+    noPf: body.data.noPf, noEsi: body.data.noEsi,
     sessionVersion: body.data.active === false ? { increment: 1 } : undefined } });
   // A shift change is called out: it moves late and overtime for every day not yet on a saved payslip.
   const shiftChange = body.data.shiftId !== undefined && body.data.shiftId !== u.shiftId
     ? ` (shift → ${body.data.shiftId ? (await prisma.shift.findUnique({ where: { id: body.data.shiftId } }))?.name : MAIN_SHIFT_NAME})` : '';
-  await audit(u.businessId, req.user!.id, 'staff.edit', `${u.name}${shiftChange}`);
+  // So is being put in or left out of PF / ESI: it changes take-home pay.
+  const statutory = [body.data.noPf !== undefined && body.data.noPf !== u.noPf ? ` (PF ${body.data.noPf ? 'off' : 'on'})` : '',
+    body.data.noEsi !== undefined && body.data.noEsi !== u.noEsi ? ` (ESI ${body.data.noEsi ? 'off' : 'on'})` : ''].join('');
+  await audit(u.businessId, req.user!.id, 'staff.edit', `${u.name}${shiftChange}${statutory}`);
   res.json({ ok: true });
 });
 
@@ -276,7 +282,9 @@ owner.post('/salaries/release', async (req, res) => {
   let done = 0;
   for (const r of rows) {
     const data = { grossMinor: r.grossMinor, workingDays: r.workingDays, paidDays: r.paidDays, unpaidDays: r.unpaidDays, unpaidDeductionMinor: r.unpaidDeductionMinor,
-      overtimeMinutes: r.overtimeMinutes, overtimeMinor: r.overtimeMinor, professionalTaxMinor: r.professionalTaxMinor, advanceDeductionMinor: r.advanceDeductionMinor, reimbursementMinor: r.reimbursementMinor, netMinor: r.netMinor, status: 'Released', releasedAt: new Date() };
+      overtimeMinutes: r.overtimeMinutes, overtimeMinor: r.overtimeMinor, professionalTaxMinor: r.professionalTaxMinor,
+      pfMinor: r.pfMinor, esiMinor: r.esiMinor, pfEmployerMinor: r.pfEmployerMinor, esiEmployerMinor: r.esiEmployerMinor,
+      advanceDeductionMinor: r.advanceDeductionMinor, reimbursementMinor: r.reimbursementMinor, netMinor: r.netMinor, status: 'Released', releasedAt: new Date() };
     // The payslip, the advance repayments it takes and the claims it pays back are saved together, or not at all.
     try { await prisma.$transaction(async (tx) => {
       const slip = await tx.payslip.upsert({ where: { userId_month: { userId: r.userId, month } }, create: { ...data, businessId: b.id, userId: r.userId, month }, update: data });
@@ -295,7 +303,7 @@ owner.post('/salaries/release', async (req, res) => {
       throw e;
     }
     done++;
-    await audit(b.id, req.user!.id, 'payslip.release', `${r.name} ${month} ${rupees(r.netMinor)}${r.advanceDeductionMinor ? ` (advance ${rupees(r.advanceDeductionMinor)})` : ''}${r.reimbursementMinor ? ` (claims ${rupees(r.reimbursementMinor)})` : ''}${r.overtimeMinutes ? ` (overtime ${hoursText(r.overtimeMinutes)}${r.overtimeMinor ? ` ${rupees(r.overtimeMinor)}` : ''})` : ''}`);
+    await audit(b.id, req.user!.id, 'payslip.release', `${r.name} ${month} ${rupees(r.netMinor)}${r.advanceDeductionMinor ? ` (advance ${rupees(r.advanceDeductionMinor)})` : ''}${r.reimbursementMinor ? ` (claims ${rupees(r.reimbursementMinor)})` : ''}${r.pfMinor ? ` (PF ${rupees(r.pfMinor)})` : ''}${r.esiMinor ? ` (ESI ${rupees(r.esiMinor)})` : ''}${r.overtimeMinutes ? ` (overtime ${hoursText(r.overtimeMinutes)}${r.overtimeMinor ? ` ${rupees(r.overtimeMinor)}` : ''})` : ''}`);
   }
   res.json({ ok: true, released: done });
 });
@@ -607,12 +615,15 @@ owner.patch('/business', async (req, res) => {
     radiusMeters: z.number().int().min(30).max(1000).optional(), shiftStart: z.string().regex(/^\d{2}:\d{2}$/).optional(), graceMinutes: z.number().int().min(0).max(120).optional(),
     weeklyOff: z.number().int().min(0).max(6).optional(), paidLeavePerYear: z.number().int().min(0).max(60).optional(),
     shiftMinutes: z.number().int().min(4 * 60, 'A shift is at least 4 hours.').max(16 * 60, 'A shift is at most 16 hours.').refine((m) => m % 15 === 0, 'Shift length goes in steps of 15 minutes.').optional(),
-    overtimeRate: z.number().refine((r) => (OVERTIME_RATES as readonly number[]).includes(r), 'Pick how overtime is paid: not paid, 1×, 1.5× or 2×.').optional() }).safeParse(req.body);
+    overtimeRate: z.number().refine((r) => (OVERTIME_RATES as readonly number[]).includes(r), 'Pick how overtime is paid: not paid, 1×, 1.5× or 2×.').optional(),
+    pfEnabled: z.boolean().optional(), esiEnabled: z.boolean().optional() }).safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: body.error.issues[0].message });
   await prisma.business.update({ where: { id: req.user!.businessId }, data: body.data });
   // The old single allowance is now the default leave type's allowance.
   if (body.data.paidLeavePerYear != null) await prisma.leaveType.updateMany({ where: { businessId: req.user!.businessId, isDefault: true }, data: { paidDaysPerYear: body.data.paidLeavePerYear } });
-  await audit(req.user!.businessId, req.user!.id, 'settings', Object.keys(body.data).join(', '));
+  // PF / ESI say which way they went: it changes take-home pay for everyone.
+  const said = (k: string) => (k === 'pfEnabled' ? `PF ${body.data.pfEnabled ? 'on' : 'off'}` : k === 'esiEnabled' ? `ESI ${body.data.esiEnabled ? 'on' : 'off'}` : k);
+  await audit(req.user!.businessId, req.user!.id, 'settings', Object.keys(body.data).map(said).join(', '));
   res.json({ ok: true });
 });
 

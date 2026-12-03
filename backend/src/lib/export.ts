@@ -28,8 +28,11 @@ export async function exportWorkbook(res: Response, b: Business) {
     ws.columns.forEach((c) => { c.width = 18; });
   };
   const shiftName = (id: string | null) => (id ? shifts.find((s) => s.id === id)?.name : null) ?? MAIN_SHIFT_NAME;
-  sheet('Staff', ['Name', 'Mobile', 'Role', 'Designation', 'Monthly salary (Rs)', 'Joined', 'Active', 'Shift'],
-    users.map((u) => [u.name, u.mobile, u.role, u.designation ?? '', u.monthlySalaryMinor != null ? u.monthlySalaryMinor / 100 : '', u.joiningDate ?? '', u.active ? 'Yes' : 'No', u.role === 'Staff' ? shiftName(u.shiftId) : '']));
+  // PF / ESI: "Yes" when the business takes it and the person isn't left out; blank for the owner.
+  const takes = (on: boolean, left: boolean, u: { role: string }) => (u.role !== 'Staff' ? '' : on && !left ? 'Yes' : 'No');
+  sheet('Staff', ['Name', 'Mobile', 'Role', 'Designation', 'Monthly salary (Rs)', 'Joined', 'Active', 'Shift', 'PF', 'ESI'],
+    users.map((u) => [u.name, u.mobile, u.role, u.designation ?? '', u.monthlySalaryMinor != null ? u.monthlySalaryMinor / 100 : '', u.joiningDate ?? '', u.active ? 'Yes' : 'No', u.role === 'Staff' ? shiftName(u.shiftId) : '',
+      takes(b.pfEnabled, u.noPf, u), takes(b.esiEnabled, u.noEsi, u)]));
   sheet('Shifts', ['Shift', 'Starts', 'Ends', 'Hours (lunch included)', 'People'],
     [{ id: null, name: MAIN_SHIFT_NAME, start: b.shiftStart, minutes: b.shiftMinutes }, ...shifts].map((s) => [s.name, s.start, addMinutes(s.start, s.minutes), s.minutes / 60,
       users.filter((u) => u.role === 'Staff' && u.active && (u.shiftId ?? null) === s.id).length]));
@@ -38,9 +41,11 @@ export async function exportWorkbook(res: Response, b: Business) {
       p.editedByUserId ? name.get(p.editedByUserId) ?? 'Owner' : '', p.editedByUserId ? p.originalTime ?? 'Added by owner' : '', p.editReason ?? '']));
   const markName = (m: { status: string; half: boolean }) => (m.status === 'HalfDay' ? 'Half day' : m.status === 'Leave' && m.half ? 'Leave (half day)' : m.status);
   sheet('Owner marks', ['Date', 'Name', 'Mark', 'Note', 'Marked by'], marks.map((m) => [m.date, name.get(m.userId), markName(m), m.note ?? '', name.get(m.byUserId) ?? '']));
-  sheet('Payslips', ['Month', 'Name', 'Gross (Rs)', 'Paid days', 'Unpaid days', 'Unpaid cut (Rs)', 'Prof. tax (Rs)', 'Advance repaid (Rs)', 'Claims paid back (Rs)', 'Overtime (hours)', 'Overtime pay (Rs)', 'Net (Rs)', 'Status'],
+  sheet('Payslips', ['Month', 'Name', 'Gross (Rs)', 'Paid days', 'Unpaid days', 'Unpaid cut (Rs)', 'Prof. tax (Rs)', 'Advance repaid (Rs)', 'Claims paid back (Rs)', 'Overtime (hours)', 'Overtime pay (Rs)', 'Net (Rs)', 'Status',
+    'PF (Rs)', 'ESI (Rs)', 'Employer PF (Rs)', 'Employer ESI (Rs)'],
     slips.map((s) => [s.month, name.get(s.userId), s.grossMinor / 100, s.paidDays, s.unpaidDays, s.unpaidDeductionMinor / 100, s.professionalTaxMinor / 100, s.advanceDeductionMinor / 100, s.reimbursementMinor / 100,
-      Math.round((s.overtimeMinutes / 60) * 100) / 100, s.overtimeMinor / 100, s.netMinor / 100, s.status]));
+      Math.round((s.overtimeMinutes / 60) * 100) / 100, s.overtimeMinor / 100, s.netMinor / 100, s.status,
+      s.pfMinor / 100, s.esiMinor / 100, s.pfEmployerMinor / 100, s.esiEmployerMinor / 100]));
   sheet('Advances', ['Name', 'Amount (Rs)', 'Monthly repayment (Rs)', 'From month', 'Reason', 'Status', 'Asked by', 'Given on', 'Repaid (Rs)', 'Balance (Rs)'],
     advances.map((a) => { const repaid = a.repayments.reduce((s, r) => s + r.amountMinor, 0);
       return [name.get(a.userId), a.amountMinor / 100, a.monthlyRepayMinor / 100, a.startMonth, a.reason ?? '', a.status, a.requestedBy, a.givenOn ?? '', repaid / 100, a.status === 'Active' ? (a.amountMinor - repaid) / 100 : 0]; }));

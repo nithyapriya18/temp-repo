@@ -48,6 +48,8 @@ export function sendPayslip(res: Response, slip: Payslip, user: User, b: Busines
   const table: [string, number, boolean][] = [['Monthly salary (earned share)', slip.grossMinor, false]];
   if (slip.overtimeMinor) table.push([`Overtime pay (${hoursText(slip.overtimeMinutes)})`, slip.overtimeMinor, false]);
   table.push(['Unpaid days', -slip.unpaidDeductionMinor, true], ['Professional tax', -slip.professionalTaxMinor, true]);
+  if (slip.pfMinor) table.push(['Provident fund (PF, 12%)', -slip.pfMinor, true]);
+  if (slip.esiMinor) table.push(['ESI (0.75%)', -slip.esiMinor, true]);
   if (slip.advanceDeductionMinor) table.push(['Advance repayment', -slip.advanceDeductionMinor, true]);
   if (slip.reimbursementMinor) table.push(['Expense claims paid back', slip.reimbursementMinor, false]);
   for (const [k, v, minus] of table) { const yy = doc.y; doc.fillColor(ink).text(k, left, yy); doc.text(`${minus && v ? '- ' : ''}${inr(Math.abs(v))}`, left, yy, { width, align: 'right' }); doc.moveDown(0.5); }
@@ -56,6 +58,8 @@ export function sendPayslip(res: Response, slip: Payslip, user: User, b: Busines
   const yy = doc.y;
   doc.font('Helvetica-Bold').fontSize(13).text('Net pay', left, yy); doc.text(inr(slip.netMinor), left, yy, { width, align: 'right' });
   doc.moveDown(0.4).font('Helvetica').fontSize(10).fillColor(muted).text(`Rupees ${rupeesInWords(slip.netMinor / 100)} only`, left);
+  const employer = [slip.pfEmployerMinor ? `PF ${inr(slip.pfEmployerMinor)}` : '', slip.esiEmployerMinor ? `ESI ${inr(slip.esiEmployerMinor)}` : ''].filter(Boolean);
+  if (employer.length) doc.moveDown(0.8).text(`Paid by ${b.name} on top of this salary: ${employer.join(', ')}.`, left);
   doc.moveDown(3).fontSize(9).text('Worked out from attendance in Roll Call. This is a computer-made payslip and needs no signature.', left);
   doc.end();
 }

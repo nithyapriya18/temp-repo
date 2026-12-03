@@ -45,5 +45,5 @@ auth.post('/password', need(), async (req, res) => {
 auth.get('/me', async (req, res) => {
   if (!req.user) return res.json({ user: null });
   const b = await prisma.business.findUniqueOrThrow({ where: { id: req.user.businessId } });
-  res.json({ user: req.user, business: { name: b.name, hasLocation: b.latitude != null, shiftStart: b.shiftStart, graceMinutes: b.graceMinutes, weeklyOff: b.weeklyOff, radiusMeters: b.radiusMeters, paidLeavePerYear: b.paidLeavePerYear, shiftMinutes: b.shiftMinutes, overtimeRate: b.overtimeRate } });
+  res.json({ user: req.user, business: { name: b.name, hasLocation: b.latitude != null, shiftStart: b.shiftStart, graceMinutes: b.graceMinutes, weeklyOff: b.weeklyOff, radiusMeters: b.radiusMeters, paidLeavePerYear: b.paidLeavePerYear, shiftMinutes: b.shiftMinutes, overtimeRate: b.overtimeRate, pfEnabled: b.pfEnabled, esiEnabled: b.esiEnabled } });
 });

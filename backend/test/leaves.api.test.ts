@@ -259,6 +259,19 @@ describe('leaves, end to end', () => {
     for (const p of imranIns) expect(imranDays.find((d) => d.date === p.date)!.status).toBe(p.time > '12:10' ? 'Late' : 'Present');
     expect(imranIns.some((p) => p.time <= '12:10')).toBe(true);
     expect(prevRows.find((r) => r.name === 'Imran Shaikh')!.overtimeMinutes).toBe(0);
+    // PF and ESI are on: Priya (₹26,000) pays PF at the ₹1,800 cap (unless unpaid days took her under ₹15,000) and no
+    // ESI; Kiran is left out of PF but pays ESI; Sunita (₹18,000) pays both.
+    expect(b).toMatchObject({ pfEnabled: true, esiEnabled: true });
+    const priya = prevRows.find((r) => r.name === 'Priya Nair')!;
+    expect(priya.pfMinor).toBeGreaterThan(0);
+    expect(priya.pfMinor).toBeLessThanOrEqual(180_000);
+    expect(priya.esiMinor).toBe(0);
+    expect(kiran.pfMinor).toBe(0);
+    expect(kiran.esiMinor).toBeGreaterThan(0);
+    const sunita = prevRows.find((r) => r.name === 'Sunita Rao')!;
+    expect(sunita.pfMinor).toBeGreaterThan(0);
+    expect(sunita.esiMinor).toBeGreaterThan(0);
+    expect(sunita.esiEmployerMinor).toBeGreaterThan(sunita.esiMinor);
     // Billing: one Roll Call invoice for last month (all 8 staff tracked, ₹49 each), waiting to be marked as paid.
     const invoices = await prisma.invoice.findMany({ where: { businessId: b.id } });
     expect(invoices).toHaveLength(1);

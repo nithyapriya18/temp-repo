@@ -102,8 +102,40 @@ export function professionalTaxMinor(grossMinor: number, month: string): number 
   return month.endsWith('-02') ? 30_000 : 20_000;
 }
 
+// ---- PF and ESI (optional; the owner switches each on in Settings and can leave a person out) -----------------
+// PF: the employee pays 12% of the month's earned salary (overtime left out), on at most Rs 15,000 (the EPF wage
+// ceiling), rounded to the rupee. The employer pays another 12% on the same wages.
+// ESI: only for people whose monthly salary is Rs 21,000 or less. The employee pays 0.75% and the employer 3.25% of
+// the month's wages including overtime, each rounded up to the next rupee (ESIC's rule).
+
+export const PF_RATE = 0.12;
+export const PF_WAGE_CEILING_MINOR = 1_500_000;
+export const ESI_EMPLOYEE_RATE = 0.0075;
+export const ESI_EMPLOYER_RATE = 0.0325;
+export const ESI_SALARY_LIMIT_MINOR = 2_100_000;
+
+const toRupee = (minor: number) => Math.round(minor / 100) * 100;
+// The 1e-6 keeps float noise (e.g. 0.0075 × 2,000,000 = 15000.000000000002) from adding a whole rupee.
+const upToRupee = (minor: number) => Math.ceil(minor / 100 - 1e-6) * 100;
+
+/** Employee and employer PF on the month's earned salary (in paise). */
+export function pfMinor(earnedMinor: number) {
+  const base = Math.min(Math.max(earnedMinor, 0), PF_WAGE_CEILING_MINOR);
+  const share = toRupee(base * PF_RATE);
+  return { employee: share, employer: share };
+}
+
+/** Employee and employer ESI: nothing when the monthly salary is above the ESI limit. */
+export function esiMinor(monthlyMinor: number, wagesMinor: number) {
+  if (monthlyMinor > ESI_SALARY_LIMIT_MINOR || wagesMinor <= 0) return { employee: 0, employer: 0 };
+  return { employee: upToRupee(wagesMinor * ESI_EMPLOYEE_RATE), employer: upToRupee(wagesMinor * ESI_EMPLOYER_RATE) };
+}
+
 export interface PayInput {
   monthlyMinor: number;
+  /** Take PF / ESI for this person this month (the business has it on and the person isn't left out). */
+  pf?: boolean;
+  esi?: boolean;
   month: string;
   /**
    * Status of every day of the month, in order. Leave days may say which leave type they count against, and
@@ -161,6 +193,9 @@ export function computePay(input: PayInput, upTo?: string) {
   const overtimeMinor = overtimePayMinor(input.monthlyMinor, working.length, input.shiftMinutes ?? DEFAULT_SHIFT_MINUTES, overtimeMinutes, input.overtimeRate ?? 0);
   // Overtime is wages, so it counts towards the professional tax slab.
   const pt = professionalTaxMinor(grossMinor + overtimeMinor, input.month);
+  const earnedMinor = grossMinor - unpaidDeductionMinor;
+  const pf = input.pf ? pfMinor(earnedMinor) : { employee: 0, employer: 0 };
+  const esi = input.esi ? esiMinor(input.monthlyMinor, earnedMinor + overtimeMinor) : { employee: 0, employer: 0 };
   return {
     grossMinor,
     workingDays: counted.length,
@@ -171,7 +206,12 @@ export function computePay(input: PayInput, upTo?: string) {
     overtimeMinutes,
     overtimeMinor,
     professionalTaxMinor: pt,
-    netMinor: Math.max(grossMinor + overtimeMinor - unpaidDeductionMinor - pt, 0),
+    pfMinor: pf.employee,
+    esiMinor: esi.employee,
+    /** What the employer pays on top (not taken from the salary; shown so the owner sees the real cost). */
+    pfEmployerMinor: pf.employer,
+    esiEmployerMinor: esi.employer,
+    netMinor: Math.max(grossMinor + overtimeMinor - unpaidDeductionMinor - pt - pf.employee - esi.employee, 0),
     earnedSoFarMinor: Math.round((input.monthlyMinor * paidSoFar) / total) + overtimeMinor,
   };
 }
