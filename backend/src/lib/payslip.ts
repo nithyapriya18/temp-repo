@@ -3,7 +3,8 @@
 import type { Business, Payslip, User } from '@prisma/client';
 import type { Response } from 'express';
 import PDFDocument from 'pdfkit';
-import { allowanceList, asPayType, hoursText } from './rules.js';
+import { slipLines } from './breakdown.js';
+import { asPayType, hoursText } from './rules.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
@@ -49,21 +50,8 @@ export function sendPayslip(res: Response, slip: Payslip, user: User, b: Busines
   if (slip.overtimeMinutes) rows.push(['Overtime', `${hoursText(slip.overtimeMinutes)}${slip.overtimeMinor ? '' : ' (recorded, not paid)'}`]);
   for (const [k, v] of rows) { const yy = doc.y; doc.fillColor(muted).text(k, left, yy); doc.fillColor(ink).text(v, left + 160, yy); doc.moveDown(0.4); }
   doc.moveDown(1);
-  const first = payType === 'Hourly' ? `Pay for ${hoursText(Math.max(slip.workedMinutes - slip.overtimeMinutes, 0))}` : payType === 'Daily' ? `Pay for ${slip.workingDays} working days` : 'Monthly salary (earned share)';
-  const table: [string, number, boolean][] = [[first, slip.grossMinor, false]];
-  if (slip.overtimeMinor) table.push([`Overtime pay (${hoursText(slip.overtimeMinutes)})`, slip.overtimeMinor, false]);
-  // Each allowance by name, as it was when the payslip was saved (an older payslip has only the total).
-  const allowances = allowanceList(slip.allowanceLines);
-  if (allowances.length) for (const a of allowances) table.push([`${a.name} allowance`, a.amountMinor, false]);
-  else if (slip.allowanceMinor) table.push(['Allowances', slip.allowanceMinor, false]);
-  // Hourly pay has no unpaid days to take off (hours not worked were never added).
-  if (payType !== 'Hourly') table.push(['Unpaid days', -slip.unpaidDeductionMinor, true]);
-  table.push(['Professional tax', -slip.professionalTaxMinor, true]);
-  if (slip.pfMinor) table.push(['Provident fund (PF, 12%)', -slip.pfMinor, true]);
-  if (slip.esiMinor) table.push(['ESI (0.75%)', -slip.esiMinor, true]);
-  if (slip.advanceDeductionMinor) table.push(['Advance repayment', -slip.advanceDeductionMinor, true]);
-  if (slip.reimbursementMinor) table.push(['Expense claims paid back', slip.reimbursementMinor, false]);
-  for (const [k, v, minus] of table) { const yy = doc.y; doc.fillColor(ink).text(k, left, yy); doc.text(`${minus && v ? '- ' : ''}${inr(Math.abs(v))}`, left, yy, { width, align: 'right' }); doc.moveDown(0.5); }
+  // The same lines My pay shows on the phone.
+  for (const l of slipLines(slip)) { const yy = doc.y; doc.fillColor(ink).text(l.label, left, yy); doc.text(`${l.minus && l.amountMinor ? '- ' : ''}${inr(l.amountMinor)}`, left, yy, { width, align: 'right' }); doc.moveDown(0.5); }
   doc.moveTo(left, doc.y + 4).lineTo(left + width, doc.y + 4).strokeColor(line).stroke();
   doc.moveDown(0.8);
   const yy = doc.y;

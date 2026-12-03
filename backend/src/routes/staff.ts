@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { need } from '../lib/auth.js';
 import { advanceView } from '../lib/advances.js';
+import { slipBreakdown } from '../lib/breakdown.js';
 import { audit, prisma } from '../lib/db.js';
 import { holidayMap, upcomingHolidays } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, LeaveError, leaveView } from '../lib/leaves.js';
@@ -73,7 +74,8 @@ staff.get('/pay', async (req, res) => {
     overtime: { minutes: days.reduce((s, d) => s + (d.overtimeMinutes ?? 0), 0), payMinor: pay?.overtimeMinor ?? 0, rate: b.overtimeRate },
     counts: { present: days.filter((d) => d.status === 'Present').length, late: days.filter((d) => d.status === 'Late').length, halfDay: days.filter((d) => d.status === 'HalfDay').length,
       leave: days.filter((d) => d.status === 'Leave').reduce((s, d) => s + (d.half ? 0.5 : 1), 0), absent: days.filter((d) => d.status === 'Absent').length },
-    payslips: slips.map((s) => ({ id: s.id, month: s.month, netMinor: s.netMinor, unpaidDays: s.unpaidDays, allowanceMinor: s.allowanceMinor })) });
+    // Each saved payslip with its lines, exactly as the PDF prints them.
+    payslips: slips.map((s) => ({ id: s.id, month: s.month, netMinor: s.netMinor, unpaidDays: s.unpaidDays, allowanceMinor: s.allowanceMinor, breakdown: slipBreakdown(s) })) });
 });
 
 staff.get('/advances', async (req, res) => {

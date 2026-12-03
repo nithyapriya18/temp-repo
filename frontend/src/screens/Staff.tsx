@@ -115,10 +115,42 @@ export function StaffHome({ me }: { me: Me }) {
 
 interface Pay { month: string; monthlyMinor: number | null; payType?: 'Monthly' | 'Daily' | 'Hourly'; workedMinutes?: number; earnedSoFarMinor: number; days: { date: string; status: string; half?: boolean; overtimeMinutes?: number }[];
   overtime?: { minutes: number; payMinor: number; rate: number }; allowances?: { name: string; amountMinor: number }[];
-  counts: { present: number; late: number; halfDay?: number; leave: number; absent: number }; payslips: { id: string; month: string; netMinor: number; unpaidDays: number }[] }
+  counts: { present: number; late: number; halfDay?: number; leave: number; absent: number }; payslips: Slip[] }
+
+interface Breakdown { payType: 'Monthly' | 'Daily' | 'Hourly'; rateMinor: number | null; workingDays: number; paidDays: number; unpaidDays: number; workedMinutes: number;
+  lines: { label: string; amountMinor: number; minus: boolean }[]; earnedMinor: number; deductionsMinor: number; claimsMinor: number; netMinor: number; employer: { pfMinor: number; esiMinor: number } }
+interface Slip { id: string; month: string; netMinor: number; unpaidDays: number; breakdown?: Breakdown }
+
+/** One saved payslip, line by line, the same lines as its PDF. */
+function SlipSheet({ s, onClose }: { s: Slip; onClose: () => void }) {
+  const b = s.breakdown;
+  const pdf = <a className="btn soft" href={`/api/me/payslips/${s.id}.pdf`} target="_blank" rel="noreferrer" style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}>Open payslip PDF</a>;
+  if (!b) return <Sheet title={monthName(s.month)} onClose={onClose}>{pdf}</Sheet>;
+  const rate = b.rateMinor == null ? '' : b.payType === 'Daily' ? `${rupees(b.rateMinor)} a day` : b.payType === 'Hourly' ? `${rupees(b.rateMinor)} an hour` : `${rupees(b.rateMinor)} a month`;
+  const lineRow = (label: string, amount: string, strong = false) => (
+    <div className="row" style={{ justifyContent: 'space-between', fontWeight: strong ? 700 : 400 }}><span>{label}</span><span className="num">{amount}</span></div>);
+  const employer = [b.employer.pfMinor ? `PF ${rupees(b.employer.pfMinor)}` : '', b.employer.esiMinor ? `ESI ${rupees(b.employer.esiMinor)}` : ''].filter(Boolean);
+  return <Sheet title={`Payslip · ${monthName(s.month)}`} onClose={onClose}>
+    <p className="meta" style={{ margin: 0 }}>
+      {b.payType === 'Hourly' ? `${hours(b.workedMinutes)} paid` : `${b.paidDays} of ${b.workingDays} working days paid`}{rate ? ` · ${rate}` : ''}
+    </p>
+    <div className="stack" style={{ gap: 6 }} aria-label="Payslip lines">
+      {b.lines.map((l) => <div key={l.label}>{lineRow(l.label, `${l.minus && l.amountMinor ? '− ' : ''}${rupees(l.amountMinor)}`)}</div>)}
+    </div>
+    <div className="stack" style={{ gap: 6, borderTop: '1px solid var(--line)', paddingTop: 8 }}>
+      {lineRow('Earned', rupees(b.earnedMinor))}
+      {lineRow('Taken off', b.deductionsMinor ? `− ${rupees(b.deductionsMinor)}` : rupees(0))}
+      {b.claimsMinor ? lineRow('Bills paid back', rupees(b.claimsMinor)) : null}
+      {lineRow('Net pay', rupees(b.netMinor), true)}
+    </div>
+    {employer.length ? <p className="meta" style={{ margin: 0 }}>The business also pays {employer.join(' and ')} for you, on top of this.</p> : null}
+    {pdf}
+  </Sheet>;
+}
 
 export function StaffPay() {
   const [p, setP] = useState<Pay | null>(null);
+  const [open, setOpen] = useState<Slip | null>(null);
   const [error, setError] = useState('');
   useEffect(() => { api<Pay>('/me/pay').then(setP).catch((e) => setError(e.message)); }, []);
   if (error) return <div className="error">{error}</div>;
@@ -156,12 +188,13 @@ export function StaffPay() {
       {p.payslips.length === 0 && <p className="meta" style={{ margin: 0 }}>Your payslips appear here once the owner sends them.</p>}
       {p.payslips.map((s) => (
         <div key={s.id} className="card row">
-          <div className="grow"><div style={{ fontWeight: 600 }}>{monthName(s.month)}</div><div className="meta">{s.unpaidDays ? `${s.unpaidDays} unpaid day${s.unpaidDays === 1 ? '' : 's'}` : 'Full month'}</div></div>
+          <div className="grow"><div style={{ fontWeight: 600 }}>{monthName(s.month)}</div><div className="meta">{s.breakdown?.payType === 'Hourly' ? `${hours(s.breakdown.workedMinutes)} paid` : s.unpaidDays ? `${s.unpaidDays} unpaid day${s.unpaidDays === 1 ? '' : 's'}` : 'Full month'}</div></div>
           <span className="num" style={{ fontWeight: 700 }}>{rupees(s.netMinor)}</span>
-          <a className="btn small soft" href={`/api/me/payslips/${s.id}.pdf`} target="_blank" rel="noreferrer" style={{ display: 'grid', placeItems: 'center', textDecoration: 'none' }}>PDF</a>
+          <button className="btn small soft" onClick={() => setOpen(s)} aria-label={`See how ${monthName(s.month)} pay was worked out`}>Details</button>
         </div>
       ))}
     </div>
+    {open && <SlipSheet s={open} onClose={() => setOpen(null)} />}
     <div className="card stack"><h2>Look</h2><ThemeSwitch /></div>
     <button className="link" onClick={async () => { await api('/auth/logout', {}); location.hash = ''; location.reload(); }}>Sign out</button>
   </>;

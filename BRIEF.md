@@ -121,6 +121,10 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   PF, ESI, advance, total deductions, claims paid back, net, employer PF/ESI and cost to business; a Total line; a
   status line (figures so far / N of M saved / all saved, final). Matches Salaries to the paisa, and still lists
   someone paid that month who has since been switched off. 260 tests.
+- 4 Dec (night build, round 21): payslip breakdown on staff My pay. Each saved payslip has a "Details" button that
+  opens its lines (pay, overtime, each allowance, unpaid days, PT, PF, ESI, advance, claims), then Earned, Taken off,
+  Bills paid back and Net pay, what the business pays on top (employer PF/ESI), and the PDF. The PDF and the phone
+  use the same lines (`lib/breakdown.ts`), so they always match. 269 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`
