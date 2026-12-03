@@ -249,6 +249,16 @@ describe('leaves, end to end', () => {
     expect(kiran.overtimeMinor).toBeGreaterThan(0);
     expect(prevRows.find((r) => r.name === 'Faisal Khan')!.overtimeMinutes).toBeGreaterThan(0);
     expect(prevRows.find((r) => r.name === 'Sunita Rao')!.overtimeMinutes).toBe(0);
+    // Shifts: Imran is on the Evening shift (12:00, 9h). His 11:45–21:05 days are on time with no overtime; only his
+    // 12:35 day is late (on the main 09:30 shift every one of his days would be late).
+    const imran = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: 'Imran Shaikh' }, include: { shift: true } });
+    expect(imran.shift).toMatchObject({ name: 'Evening', start: '12:00', minutes: 540 });
+    const imranDays = (await (await import('../src/lib/service.js')).monthDays(b, [imran], prevMonth)).get(imran.id)!;
+    const imranIns = await prisma.punch.findMany({ where: { userId: imran.id, kind: 'In', date: { startsWith: prevMonth } } });
+    expect(imranIns.length).toBeGreaterThan(10);
+    for (const p of imranIns) expect(imranDays.find((d) => d.date === p.date)!.status).toBe(p.time > '12:10' ? 'Late' : 'Present');
+    expect(imranIns.some((p) => p.time <= '12:10')).toBe(true);
+    expect(prevRows.find((r) => r.name === 'Imran Shaikh')!.overtimeMinutes).toBe(0);
     // Billing: one Roll Call invoice for last month (all 8 staff tracked, ₹49 each), waiting to be marked as paid.
     const invoices = await prisma.invoice.findMany({ where: { businessId: b.id } });
     expect(invoices).toHaveLength(1);

@@ -5,19 +5,29 @@ import { activeAdvancesByUser } from './advances.js';
 import { claimsForMonth } from './claims.js';
 import { holidayMap } from './holidays.js';
 import { defaultType, ensureLeaveTypes, leaveUsed } from './leaves.js';
-import { advanceDeductions, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, isDayOff, leaveLeft, todayIst, type DayStatus } from './rules.js';
+import { addMinutes, advanceDeductions, computePay, datesOfMonth, dayOvertimeMinutes, dayStatus, isDayOff, leaveLeft, shiftOf, todayIst, type DayStatus, type ShiftTimes } from './rules.js';
 
 export async function business(id: string) {
   return prisma.business.findUniqueOrThrow({ where: { id } });
 }
 
+/** The business's named shifts, earliest start first. */
+export const listShifts = (businessId: string) => prisma.shift.findMany({ where: { businessId }, orderBy: [{ start: 'asc' }, { name: 'asc' }] });
+
+/** One person's shift (their named shift, or the main shift). */
+export async function shiftFor(b: Business, u: Pick<User, 'shiftId'>): Promise<ShiftTimes> {
+  if (!u.shiftId) return shiftOf(b, null, []);
+  return shiftOf(b, u.shiftId, await prisma.shift.findMany({ where: { id: u.shiftId, businessId: b.id } }));
+}
+
 /** Every active staff member's status for one date, with their punches. */
 export async function dayBoard(b: Business, date: string) {
-  const [staff, punches, marks, holidays] = await Promise.all([
+  const [staff, punches, marks, holidays, shifts] = await Promise.all([
     prisma.user.findMany({ where: { businessId: b.id, active: true, role: 'Staff' }, orderBy: { name: 'asc' } }),
     prisma.punch.findMany({ where: { businessId: b.id, date } }),
     prisma.dayMark.findMany({ where: { businessId: b.id, date } }),
     holidayMap(b.id, date, date),
+    listShifts(b.id),
   ]);
   const today = todayIst();
   const holiday = holidays.has(date);
@@ -25,13 +35,16 @@ export async function dayBoard(b: Business, date: string) {
     const mine = punches.filter((p) => p.userId === u.id);
     const timeIn = mine.find((p) => p.kind === 'In')?.time ?? null;
     const mark = marks.find((m) => m.userId === u.id);
+    const shift = shiftOf(b, u.shiftId, shifts);
     return {
       id: u.id, name: u.name, designation: u.designation, mobile: u.mobile,
+      // Each person is late against their own shift's start.
+      shift: { id: shift.id, name: shift.name, start: shift.start }, lateAfter: addMinutes(shift.start, b.graceMinutes),
       timeIn, lateReason: mine.find((p) => p.kind === 'In')?.lateReason ?? null,
       punches: Object.fromEntries(mine.map((p) => [p.kind, p.time])),
       // Punches the owner fixed or added by hand (shown as "fixed" so nobody mistakes them for a phone punch).
       fixed: mine.filter((p) => p.editedByUserId).map((p) => p.kind),
-      status: dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: b.shiftStart, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status, holiday }),
+      status: dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: shift.start, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status, holiday }),
       markedByOwner: Boolean(mark), note: mark?.note ?? null,
     };
   });
@@ -41,14 +54,17 @@ export async function dayBoard(b: Business, date: string) {
 export async function monthDays(b: Business, users: User[], month: string) {
   const dates = datesOfMonth(month);
   const ids = users.map((u) => u.id);
-  const [punches, marks, holidays] = await Promise.all([
+  const [punches, marks, holidays, shifts] = await Promise.all([
     prisma.punch.findMany({ where: { userId: { in: ids }, kind: { in: ['In', 'Out'] }, date: { gte: dates[0], lte: dates.at(-1)! } } }),
     prisma.dayMark.findMany({ where: { userId: { in: ids }, date: { gte: dates[0], lte: dates.at(-1)! } } }),
     holidayMap(b.id, dates[0], dates.at(-1)!),
+    listShifts(b.id),
   ]);
   const today = todayIst();
   const out = new Map<string, MonthDay[]>();
   for (const u of users) {
+    // Late and overtime follow the person's current shift (saved payslips keep what they were).
+    const shift = shiftOf(b, u.shiftId, shifts);
     out.set(u.id, dates.map((date) => {
       const mark = marks.find((m) => m.userId === u.id && m.date === date);
       const timeIn = punches.find((p) => p.userId === u.id && p.date === date && p.kind === 'In')?.time;
@@ -57,13 +73,13 @@ export async function monthDays(b: Business, users: User[], month: string) {
       const dayOff = isDayOff(date, b.weeklyOff, holiday);
       const beforeJoining = Boolean(u.joiningDate && date < u.joiningDate);
       const status: DayStatus = beforeJoining ? 'Off'
-        : dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: b.shiftStart, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status, holiday });
+        : dayStatus({ date, today, weeklyOff: b.weeklyOff, shiftStart: shift.start, graceMinutes: b.graceMinutes, timeIn, mark: mark?.status, holiday });
       const day: MonthDay = { date, status };
       if (status === 'Leave' && mark?.leaveTypeId) day.leaveTypeId = mark.leaveTypeId;
       if (status === 'Leave' && mark?.half) day.half = true;
       if (holiday) day.holiday = holidays.get(date);
       if (dayOff) day.dayOff = true;
-      const ot = beforeJoining ? 0 : dayOvertimeMinutes({ timeIn, timeOut, shiftMinutes: b.shiftMinutes, dayOff, mark: mark?.status });
+      const ot = beforeJoining ? 0 : dayOvertimeMinutes({ timeIn, timeOut, shiftMinutes: shift.minutes, dayOff, mark: mark?.status });
       if (ot) day.overtimeMinutes = ot;
       return day;
     }));
@@ -86,12 +102,14 @@ async function leaveLeftAt(b: Business, userId: string, month: string) {
   return { byType, defaultId: def?.id, defaultLeft: def ? byType[def.id] : 0 };
 }
 
-export async function payFor(b: Business, u: User, month: string, days: MonthDay[]) {
+export async function payFor(b: Business, u: User, month: string, days: MonthDay[], shift?: ShiftTimes) {
   const left = await leaveLeftAt(b, u.id, month);
+  // The hourly rate (for overtime) is a day's pay over the person's own shift length.
+  const shiftMinutes = (shift ?? await shiftFor(b, u)).minutes;
   // A plain owner Leave mark counts against the default type, sharing its pool.
   const typed = days.map((d) => (d.status === 'Leave' && !d.leaveTypeId && left.defaultId ? { ...d, leaveTypeId: left.defaultId } : d));
   return computePay({ monthlyMinor: u.monthlySalaryMinor ?? 0, month, days: typed, paidLeaveLeft: left.defaultLeft, leaveLeftByType: left.byType, joiningDate: u.joiningDate,
-    overtimeRate: b.overtimeRate, shiftMinutes: b.shiftMinutes }, todayIst());
+    overtimeRate: b.overtimeRate, shiftMinutes }, todayIst());
 }
 
 /** Salaries for a month: released payslips stay as they were; everyone else is worked out from attendance now. */
@@ -99,8 +117,8 @@ export async function salaries(b: Business, month: string) {
   const last = datesOfMonth(month).at(-1)!;
   // Only people employed in that month (joined on or before its last day).
   const users = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff', active: true, monthlySalaryMinor: { not: null }, OR: [{ joiningDate: null }, { joiningDate: { lte: last } }] }, orderBy: { name: 'asc' } });
-  const [days, slips, advances, claims] = await Promise.all([monthDays(b, users, month), prisma.payslip.findMany({ where: { businessId: b.id, month } }),
-    activeAdvancesByUser(b.id), claimsForMonth(b.id, month)]);
+  const [days, slips, advances, claims, shifts] = await Promise.all([monthDays(b, users, month), prisma.payslip.findMany({ where: { businessId: b.id, month } }),
+    activeAdvancesByUser(b.id), claimsForMonth(b.id, month), listShifts(b.id)]);
   const rows = [];
   for (const u of users) {
     const slip = slips.find((s) => s.userId === u.id && s.status === 'Released');
@@ -112,7 +130,7 @@ export async function salaries(b: Business, month: string) {
         claimLines: [] as { claimId: string; amountMinor: number }[], netMinor: slip.netMinor });
       continue;
     }
-    const pay = await payFor(b, u, month, days.get(u.id)!);
+    const pay = await payFor(b, u, month, days.get(u.id)!, shiftOf(b, u.shiftId, shifts));
     // Advance repayments come only out of earned pay; claims are the person's own money and are always paid in full.
     const adv = advanceDeductions(advances.get(u.id) ?? [], month, pay.netMinor);
     const claimLines = claims.get(u.id) ?? [];

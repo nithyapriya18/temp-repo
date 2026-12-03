@@ -3,10 +3,10 @@ import type { Business } from '@prisma/client';
 import ExcelJS from 'exceljs';
 import type { Response } from 'express';
 import { prisma } from './db.js';
-import { leaveAmount } from './rules.js';
+import { addMinutes, leaveAmount, MAIN_SHIFT_NAME } from './rules.js';
 
 export async function exportWorkbook(res: Response, b: Business) {
-  const [users, punches, marks, slips, advances, leaves, claims, invoices, holidays] = await Promise.all([
+  const [users, punches, marks, slips, advances, leaves, claims, invoices, holidays, shifts] = await Promise.all([
     prisma.user.findMany({ where: { businessId: b.id }, orderBy: { name: 'asc' } }),
     prisma.punch.findMany({ where: { businessId: b.id }, orderBy: [{ date: 'asc' }, { time: 'asc' }] }),
     prisma.dayMark.findMany({ where: { businessId: b.id }, orderBy: { date: 'asc' } }),
@@ -17,6 +17,7 @@ export async function exportWorkbook(res: Response, b: Business) {
       status: true, payMonth: true, paidInCash: true, decisionNote: true }, orderBy: { spentOn: 'asc' } }),
     prisma.invoice.findMany({ where: { businessId: b.id }, orderBy: { month: 'asc' } }),
     prisma.holiday.findMany({ where: { businessId: b.id }, orderBy: { date: 'asc' } }),
+    prisma.shift.findMany({ where: { businessId: b.id }, orderBy: [{ start: 'asc' }, { name: 'asc' }] }),
   ]);
   const name = new Map(users.map((u) => [u.id, u.name]));
   const wb = new ExcelJS.Workbook();
@@ -26,8 +27,12 @@ export async function exportWorkbook(res: Response, b: Business) {
     rows.forEach((r) => ws.addRow(r));
     ws.columns.forEach((c) => { c.width = 18; });
   };
-  sheet('Staff', ['Name', 'Mobile', 'Role', 'Designation', 'Monthly salary (Rs)', 'Joined', 'Active'],
-    users.map((u) => [u.name, u.mobile, u.role, u.designation ?? '', u.monthlySalaryMinor != null ? u.monthlySalaryMinor / 100 : '', u.joiningDate ?? '', u.active ? 'Yes' : 'No']));
+  const shiftName = (id: string | null) => (id ? shifts.find((s) => s.id === id)?.name : null) ?? MAIN_SHIFT_NAME;
+  sheet('Staff', ['Name', 'Mobile', 'Role', 'Designation', 'Monthly salary (Rs)', 'Joined', 'Active', 'Shift'],
+    users.map((u) => [u.name, u.mobile, u.role, u.designation ?? '', u.monthlySalaryMinor != null ? u.monthlySalaryMinor / 100 : '', u.joiningDate ?? '', u.active ? 'Yes' : 'No', u.role === 'Staff' ? shiftName(u.shiftId) : '']));
+  sheet('Shifts', ['Shift', 'Starts', 'Ends', 'Hours (lunch included)', 'People'],
+    [{ id: null, name: MAIN_SHIFT_NAME, start: b.shiftStart, minutes: b.shiftMinutes }, ...shifts].map((s) => [s.name, s.start, addMinutes(s.start, s.minutes), s.minutes / 60,
+      users.filter((u) => u.role === 'Staff' && u.active && (u.shiftId ?? null) === s.id).length]));
   sheet('Punches', ['Date', 'Name', 'Step', 'Time', 'Metres from shop', 'Late reason', 'Fixed by', 'Punched on phone at', 'Why fixed'],
     punches.map((p) => [p.date, name.get(p.userId), p.kind, p.time, p.distanceMeters ?? '', p.lateReason ?? '',
       p.editedByUserId ? name.get(p.editedByUserId) ?? 'Owner' : '', p.editedByUserId ? p.originalTime ?? 'Added by owner' : '', p.editReason ?? '']));

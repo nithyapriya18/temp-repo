@@ -12,8 +12,8 @@ import { sendInvoice } from '../lib/invoice.js';
 import { claimListSelect, claimView, payMonthFor, sendPhoto } from '../lib/claims.js';
 import { holidayMap, savedMonths } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveView, overBalance, writeLeaveMarks } from '../lib/leaves.js';
-import { addMinutes, hoursText, leaveRangeProblem, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, timeNowIst, todayIst } from '../lib/rules.js';
-import { business, dayBoard, monthDays, salaries } from '../lib/service.js';
+import { addMinutes, hoursText, leaveRangeProblem, MAIN_SHIFT_NAME, MARKS, nationalHolidays, nextMonth, normaliseMobile, OVERTIME_RATES, PUNCH_KINDS, punchChanges, punchChangeText, punchTimesProblem, rupees, shiftHoursText, shiftProblem, timeNowIst, todayIst } from '../lib/rules.js';
+import { business, dayBoard, listShifts, monthDays, salaries } from '../lib/service.js';
 import { isoDate, isoMonth } from '../lib/validate.js';
 
 export const owner = Router();
@@ -136,12 +136,77 @@ owner.put('/punches', async (req, res) => {
   res.json({ ok: true, changes });
 });
 
+// ---- Shifts: named shifts besides the main one (Settings → Your shop). Late and overtime follow each person's shift ----
+const shiftBody = z.object({ name: z.string().trim(), start: z.string(), minutes: z.number().int() });
+
+owner.get('/shifts', async (req, res) => {
+  const b = await business(req.user!.businessId);
+  const [list, counts] = await Promise.all([listShifts(b.id),
+    prisma.user.groupBy({ by: ['shiftId'], where: { businessId: b.id, role: 'Staff', active: true }, _count: true })]);
+  const people = (id: string | null) => counts.find((c) => c.shiftId === id)?._count ?? 0;
+  res.json({ main: { id: null, name: MAIN_SHIFT_NAME, start: b.shiftStart, minutes: b.shiftMinutes, hours: shiftHoursText({ start: b.shiftStart, minutes: b.shiftMinutes }), people: people(null) },
+    shifts: list.map((s) => ({ id: s.id, name: s.name, start: s.start, minutes: s.minutes, hours: shiftHoursText(s), people: people(s.id) })) });
+});
+
+owner.post('/shifts', async (req, res) => {
+  const body = shiftBody.safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Give the shift a name, a start time and its length.' });
+  const problem = shiftProblem(body.data);
+  if (problem) return res.status(400).json({ error: problem });
+  const { businessId } = req.user!;
+  if ((await prisma.shift.count({ where: { businessId } })) >= 10) return res.status(409).json({ error: 'You can have up to 10 shifts.' });
+  try {
+    const s = await prisma.shift.create({ data: { businessId, name: body.data.name, start: body.data.start, minutes: body.data.minutes } });
+    await audit(businessId, req.user!.id, 'shift.add', `${s.name} ${shiftHoursText(s)}`);
+    res.status(201).json({ id: s.id });
+  } catch (e) {
+    if ((e as { code?: string }).code === 'P2002') return res.status(409).json({ error: 'You already have a shift with that name.' });
+    throw e;
+  }
+});
+
+owner.patch('/shifts/:id', async (req, res) => {
+  const s = await prisma.shift.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId } });
+  if (!s) return res.status(404).json({ error: 'That shift isn’t there any more.' });
+  const body = shiftBody.partial().safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Give the shift a name, a start time and its length.' });
+  const next = { name: body.data.name ?? s.name, start: body.data.start ?? s.start, minutes: body.data.minutes ?? s.minutes };
+  const problem = shiftProblem(next);
+  if (problem) return res.status(400).json({ error: problem });
+  try { await prisma.shift.update({ where: { id: s.id }, data: next }); } catch (e) {
+    if ((e as { code?: string }).code === 'P2002') return res.status(409).json({ error: 'You already have a shift with that name.' });
+    throw e;
+  }
+  await audit(s.businessId, req.user!.id, 'shift.edit', `${s.name} ${shiftHoursText(s)} → ${next.name} ${shiftHoursText(next)}`);
+  res.json({ ok: true });
+});
+
+/** Removing a shift moves its people back to the main shift (saved payslips keep what they were). */
+owner.delete('/shifts/:id', async (req, res) => {
+  const s = await prisma.shift.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId } });
+  if (!s) return res.status(404).json({ error: 'That shift isn’t there any more.' });
+  const [moved] = await prisma.$transaction([prisma.user.updateMany({ where: { shiftId: s.id }, data: { shiftId: null } }), prisma.shift.delete({ where: { id: s.id } })]);
+  await audit(s.businessId, req.user!.id, 'shift.remove', `${s.name} ${shiftHoursText(s)}${moved.count ? ` (${moved.count} moved to ${MAIN_SHIFT_NAME})` : ''}`);
+  res.json({ ok: true, moved: moved.count });
+});
+
 const staffBody = z.object({ name: z.string().trim().min(2).max(60), mobile: z.string(), designation: z.string().trim().max(40).optional(),
-  monthlySalaryRupees: z.number().int().min(0).max(10_000_000).optional(), joiningDate: isoDate.optional() });
+  monthlySalaryRupees: z.number().int().min(0).max(10_000_000).optional(), joiningDate: isoDate.optional(),
+  /** null = the main shift. */
+  shiftId: z.string().nullable().optional() });
+
+/** The shift id is one of this business's shifts (or null for the main shift); undefined = not given. */
+async function checkShiftId(businessId: string, shiftId: string | null | undefined) {
+  if (!shiftId) return true;
+  return Boolean(await prisma.shift.findFirst({ where: { id: shiftId, businessId } }));
+}
 
 owner.get('/staff', async (req, res) => {
-  const people = await prisma.user.findMany({ where: { businessId: req.user!.businessId, role: 'Staff' }, orderBy: [{ active: 'desc' }, { name: 'asc' }] });
-  res.json({ people: people.map((p) => ({ id: p.id, name: p.name, mobile: p.mobile, designation: p.designation, monthlySalaryMinor: p.monthlySalaryMinor, joiningDate: p.joiningDate, active: p.active, mustChangePassword: p.mustChangePassword })) });
+  const [people, shifts] = await Promise.all([prisma.user.findMany({ where: { businessId: req.user!.businessId, role: 'Staff' }, orderBy: [{ active: 'desc' }, { name: 'asc' }] }),
+    listShifts(req.user!.businessId)]);
+  res.json({ shifts: shifts.map((s) => ({ id: s.id, name: s.name, hours: shiftHoursText(s) })),
+    people: people.map((p) => ({ id: p.id, name: p.name, mobile: p.mobile, designation: p.designation, monthlySalaryMinor: p.monthlySalaryMinor, joiningDate: p.joiningDate, active: p.active, mustChangePassword: p.mustChangePassword,
+      shiftId: p.shiftId, shiftName: shifts.find((s) => s.id === p.shiftId)?.name ?? null })) });
 });
 
 owner.post('/staff', async (req, res) => {
@@ -149,11 +214,12 @@ owner.post('/staff', async (req, res) => {
   if (!body.success) return res.status(400).json({ error: body.error.issues[0].message });
   const mobile = normaliseMobile(body.data.mobile);
   if (!mobile) return res.status(400).json({ error: 'Enter a 10-digit Indian mobile number.' });
+  if (!(await checkShiftId(req.user!.businessId, body.data.shiftId))) return res.status(400).json({ error: 'Pick one of your shifts.' });
   if (await prisma.user.findUnique({ where: { mobile } })) return res.status(409).json({ error: 'Someone already signs in with this mobile number.' });
   const password = tempPassword();
   const u = await prisma.user.create({ data: { businessId: req.user!.businessId, name: body.data.name, mobile, designation: body.data.designation,
     monthlySalaryMinor: body.data.monthlySalaryRupees != null ? body.data.monthlySalaryRupees * 100 : null, joiningDate: body.data.joiningDate ?? todayIst(),
-    passwordHash: await hashPassword(password), mustChangePassword: true } });
+    shiftId: body.data.shiftId ?? null, passwordHash: await hashPassword(password), mustChangePassword: true } });
   await audit(u.businessId, req.user!.id, 'staff.add', u.name);
   res.status(201).json({ id: u.id, mobile, tempPassword: password });
 });
@@ -165,10 +231,14 @@ owner.patch('/staff/:id', async (req, res) => {
   if (!u) return res.status(404).json({ error: 'That person isn’t on your staff list.' });
   const mobile = body.data.mobile ? normaliseMobile(body.data.mobile) : undefined;
   if (body.data.mobile && !mobile) return res.status(400).json({ error: 'Enter a 10-digit Indian mobile number.' });
+  if (!(await checkShiftId(u.businessId, body.data.shiftId))) return res.status(400).json({ error: 'Pick one of your shifts.' });
   await prisma.user.update({ where: { id: u.id }, data: { name: body.data.name, mobile: mobile ?? undefined, designation: body.data.designation, joiningDate: body.data.joiningDate, active: body.data.active,
-    monthlySalaryMinor: body.data.monthlySalaryRupees != null ? body.data.monthlySalaryRupees * 100 : undefined,
+    monthlySalaryMinor: body.data.monthlySalaryRupees != null ? body.data.monthlySalaryRupees * 100 : undefined, shiftId: body.data.shiftId,
     sessionVersion: body.data.active === false ? { increment: 1 } : undefined } });
-  await audit(u.businessId, req.user!.id, 'staff.edit', u.name);
+  // A shift change is called out: it moves late and overtime for every day not yet on a saved payslip.
+  const shiftChange = body.data.shiftId !== undefined && body.data.shiftId !== u.shiftId
+    ? ` (shift → ${body.data.shiftId ? (await prisma.shift.findUnique({ where: { id: body.data.shiftId } }))?.name : MAIN_SHIFT_NAME})` : '';
+  await audit(u.businessId, req.user!.id, 'staff.edit', `${u.name}${shiftChange}`);
   res.json({ ok: true });
 });
 

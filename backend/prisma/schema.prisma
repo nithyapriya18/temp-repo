@@ -40,6 +40,23 @@ model Business {
   leaveRequests LeaveRequest[]
   claims        ExpenseClaim[]
   holidays      Holiday[]
+  shifts        Shift[]
+}
+
+/// A named shift besides the business's main one (shiftStart + shiftMinutes on Business), e.g. "Evening" 14:00 for 8h.
+/// People on it are late and earn overtime against its start and length. It ends by midnight (no night shifts yet).
+model Shift {
+  id         String   @id @default(cuid())
+  businessId String
+  name       String
+  start      String // HH:mm
+  minutes    Int // In to Out, lunch included
+  createdAt  DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  users    User[]
+
+  @@unique([businessId, name])
 }
 
 /// A day the whole business is shut (a festival, a national day). Paid, like the weekly off; never a leave day.
@@ -68,9 +85,12 @@ model User {
   monthlySalaryMinor Int?
   joiningDate        String?
   active             Boolean   @default(true)
+  /// The shift this person works; null = the business's main shift. Deleting a shift moves its people back to the main one.
+  shiftId            String?
   createdAt          DateTime  @default(now())
 
   business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  shift    Shift?    @relation(fields: [shiftId], references: [id], onDelete: SetNull)
   punches  Punch[]
   marks    DayMark[]
   payslips Payslip[]

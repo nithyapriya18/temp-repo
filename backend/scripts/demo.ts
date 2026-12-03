@@ -4,7 +4,7 @@ import { hashPassword } from '../src/lib/auth.js';
 import { syncInvoices } from '../src/lib/billing.js';
 import { prisma } from '../src/lib/db.js';
 import { ensureLeaveTypes, writeLeaveMarks } from '../src/lib/leaves.js';
-import { addDays, datesOfMonth, leaveWorkingDays, nextMonth, todayIst, weekday } from '../src/lib/rules.js';
+import { addDays, addMinutes, datesOfMonth, leaveWorkingDays, nextMonth, todayIst, weekday } from '../src/lib/rules.js';
 
 if (!/127\.0\.0\.1|localhost/.test(process.env.DATABASE_URL ?? '')) throw new Error('Demo data is for the local database only.');
 await prisma.business.deleteMany({ where: { name: 'Demo Textiles (demo)' } });
@@ -20,17 +20,21 @@ const nextHoliday = leaveWorkingDays(addDays(today, 3), addDays(today, 10), 0)[0
 await prisma.holiday.createMany({ data: [{ businessId: b.id, date: prevHoliday, name: 'Shop anniversary (demo)' }, { businessId: b.id, date: nextHoliday, name: 'Festival (demo)' }] });
 const dates = [...datesOfMonth(prev.toISOString().slice(0, 7)), ...datesOfMonth(today.slice(0, 7))].filter((d) => d < today && weekday(d) !== 0 && d !== prevHoliday);
 let n = 2;
+// Shifts: Imran works the Evening shift (12:00 for 9 hours, till 21:00), so his day runs 2½ hours later than the main 09:30 shift.
+const eveningShift = await prisma.shift.create({ data: { businessId: b.id, name: 'Evening', start: '12:00', minutes: 540 } });
 for (const [name, designation, salary] of people) {
-  const u = await prisma.user.create({ data: { businessId: b.id, name, designation, mobile: `90000000${String(n++).padStart(2, '0')}`, passwordHash: pw, monthlySalaryMinor: salary * 100, joiningDate: '2026-01-01' } });
+  const shiftId = name === 'Imran Shaikh' ? eveningShift.id : null;
+  const later = shiftId ? 150 : 0;
+  const u = await prisma.user.create({ data: { businessId: b.id, name, designation, mobile: `90000000${String(n++).padStart(2, '0')}`, passwordHash: pw, monthlySalaryMinor: salary * 100, joiningDate: '2026-01-01', shiftId } });
   for (const date of dates) {
     const r = (date.charCodeAt(9) * 7 + name.length * 13) % 29;
     if (r === 0) continue; // absent
     if (r === 1) { await prisma.dayMark.create({ data: { businessId: b.id, userId: u.id, date, status: 'Leave', byUserId: u.id } }); continue; }
-    const time = r === 2 ? '10:05' : `09:${String(15 + (r % 14)).padStart(2, '0')}`;
+    const time = addMinutes(r === 2 ? '10:05' : `09:${String(15 + (r % 14)).padStart(2, '0')}`, later);
     await prisma.punch.create({ data: { businessId: b.id, userId: u.id, date, kind: 'In', time, distanceMeters: 20 + r, accuracyMeters: 15, lateReason: r === 2 ? 'Bus late' : null } });
     // Out at the end of the day. The tailor stays late on busy days (overtime); everyone else leaves on time.
     const late = name === 'Faisal Khan' && r % 4 === 0;
-    await prisma.punch.create({ data: { businessId: b.id, userId: u.id, date, kind: 'Out', time: late ? '20:45' : `18:${String(35 + (r % 10)).padStart(2, '0')}`, distanceMeters: 18 + r, accuracyMeters: 15 } });
+    await prisma.punch.create({ data: { businessId: b.id, userId: u.id, date, kind: 'Out', time: late ? '20:45' : addMinutes(`18:${String(35 + (r % 10)).padStart(2, '0')}`, later), distanceMeters: 18 + r, accuracyMeters: 15 } });
   }
 }
 // Overtime: paid at time and a half here. Kiran also worked four hours on a Sunday last month (all of it overtime).

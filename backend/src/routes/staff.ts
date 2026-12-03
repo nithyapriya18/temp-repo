@@ -7,9 +7,9 @@ import { audit, prisma } from '../lib/db.js';
 import { holidayMap, upcomingHolidays } from '../lib/holidays.js';
 import { balances, cancelLeave, checkLeave, LeaveError, leaveView } from '../lib/leaves.js';
 import { claimListSelect, claimView, parsePhoto, sendPhoto } from '../lib/claims.js';
-import { addDays, checkPlace, CLAIM_CATEGORIES, CLAIM_MAX_AGE_DAYS, claimProblem, isDayOff, isLate, leaveRangeProblem, nextMonth, rupees, timeNowIst, todayIst } from '../lib/rules.js';
+import { addDays, addMinutes, checkPlace, CLAIM_CATEGORIES, CLAIM_MAX_AGE_DAYS, claimProblem, isDayOff, isLate, leaveRangeProblem, nextMonth, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendPayslip } from '../lib/payslip.js';
-import { business, monthDays, payFor } from '../lib/service.js';
+import { business, monthDays, payFor, shiftFor } from '../lib/service.js';
 import { isoDate } from '../lib/validate.js';
 
 export const staff = Router();
@@ -27,7 +27,8 @@ staff.get('/today', async (req, res) => {
   // The next holidays, today's first if there is one. Punching on a holiday still works (holiday work is recorded).
   const coming = await upcomingHolidays(b.id, date, 2);
   const holiday = coming[0]?.date === date ? coming[0].name : null;
-  res.json({ date, now: timeNowIst(), shiftStart: b.shiftStart, graceMinutes: b.graceMinutes, radiusMeters: b.radiusMeters,
+  const shift = await shiftFor(b, await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id }, select: { shiftId: true } }));
+  res.json({ date, now: timeNowIst(), shiftStart: shift.start, shiftName: shift.id ? shift.name : null, shiftEnd: addMinutes(shift.start, shift.minutes), graceMinutes: b.graceMinutes, radiusMeters: b.radiusMeters,
     // Half-day leave still leaves half a day to work, so punching stays open.
     hasLocation: b.latitude != null, punches: done, next: (mark?.status === 'Leave' && !mark.half) || mark?.status === 'Off' ? null : next, mark: mark?.status ?? null, markHalf: Boolean(mark?.half), businessName: b.name,
     holiday, nextHoliday: coming.find((h) => h.date > date) ?? null });
@@ -50,7 +51,9 @@ staff.post('/punch', async (req, res) => {
   const halfLeave = body.data.kind === 'In' && Boolean((await prisma.dayMark.findUnique({ where: { userId_date: { userId: req.user!.id, date } } }))?.half);
   // On the weekly off or a holiday there's no shift to be late for: the work is overtime.
   const dayOff = body.data.kind === 'In' && isDayOff(date, b.weeklyOff, (await holidayMap(b.id, date, date)).has(date));
-  const late = body.data.kind === 'In' && !halfLeave && !dayOff && isLate(time, b.shiftStart, b.graceMinutes);
+  // Late is against the person's own shift (an Evening shift starting 14:00 isn't late at 13:55).
+  const late = body.data.kind === 'In' && !halfLeave && !dayOff
+    && isLate(time, (await shiftFor(b, await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id }, select: { shiftId: true } }))).start, b.graceMinutes);
   if (late && (body.data.lateReason ?? '').replace(/\W/g, '').length < 3) return res.status(422).json({ error: 'You’re late today. Pick or type a reason so the owner knows.', needReason: true });
   await prisma.punch.create({ data: { businessId: b.id, userId: req.user!.id, date, kind: body.data.kind, time, distanceMeters: place.distance,
     accuracyMeters: Math.round(body.data.accuracy), lateReason: late ? body.data.lateReason : null } });

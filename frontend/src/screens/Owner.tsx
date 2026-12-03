@@ -7,9 +7,11 @@ import { OwnerBilling } from './Billing';
 import { OwnerClaims } from './Claims';
 import { HolidaysCard } from './Holidays';
 import { LeaveTypesCard, OwnerLeaves } from './Leaves';
+import { ShiftsCard } from './Shifts';
 
 type Status = 'Present' | 'Late' | 'HalfDay' | 'Leave' | 'Absent' | 'Off' | 'Holiday' | 'NotYet';
-interface Person { id: string; name: string; designation: string | null; mobile: string; timeIn: string | null; lateReason: string | null; status: Status; markedByOwner: boolean; note: string | null; punches: Record<string, string>; fixed?: string[] }
+interface Person { id: string; name: string; designation: string | null; mobile: string; timeIn: string | null; lateReason: string | null; status: Status; markedByOwner: boolean; note: string | null; punches: Record<string, string>; fixed?: string[];
+  shift?: { id: string | null; name: string; start: string }; lateAfter?: string }
 
 const shiftDate = (iso: string, days: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
 const shiftMonth = (m: string, n: number) => { const d = new Date(`${m}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
@@ -83,9 +85,13 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
   if (error) return <div className="error">{error}</div>;
   if (!data) return <p className="meta">Loading…</p>;
   const by = (s: Status) => data.people.filter((p) => p.status === s);
-  const missing = by('NotYet');
   const isToday = data.date === data.today;
-  const pastCutoff = !isToday || data.now > data.lateAfter;
+  // Each person is due by their own shift's late cut-off (an Evening shift isn't missing at 11:00).
+  const cutoff = (p: Person) => p.lateAfter ?? data.lateAfter;
+  const due = (p: Person) => isToday && p.status === 'NotYet' && data.now <= cutoff(p);
+  const missing = by('NotYet').filter((p) => !due(p));
+  const pastCutoff = missing.length > 0 || by('NotYet').length === 0;
+  const nextDue = by('NotYet').map(cutoff).sort()[0] ?? data.lateAfter;
   const b = me.business!;
 
   return <>
@@ -105,7 +111,7 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
         <div style={{ fontWeight: 700, color: 'var(--bad)', fontSize: 14 }}>Not in yet · {missing.length}</div>
         {missing.map((p) => (
           <div key={p.id} className="row" style={{ background: 'var(--card)', borderRadius: 16, padding: 12 }}>
-            <div className="grow"><div style={{ fontWeight: 700 }}>{p.name}</div><div className="meta">Late after {short(data.lateAfter)} · {p.mobile}</div></div>
+            <div className="grow"><div style={{ fontWeight: 700 }}>{p.name}</div><div className="meta">{p.shift?.id ? `${p.shift.name} · ` : ''}Late after {short(cutoff(p))} · {p.mobile}</div></div>
             <button className="btn small" onClick={() => setOpen(p)}>Mark</button>
           </div>
         ))}
@@ -114,7 +120,7 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
 
     <div className="counts">
       {(['Present', 'Late', 'Leave', isToday ? 'NotYet' : 'Absent'] as const).map((s) => (
-        <div key={s} className={`count s-${s === 'NotYet' && !pastCutoff ? 'Off' : s}`}><b className="num">{by(s).length}</b><span>{s === 'NotYet' && !pastCutoff ? `Due by ${short(data.lateAfter)}` : LABEL[s]}</span></div>
+        <div key={s} className={`count s-${s === 'NotYet' && !pastCutoff ? 'Off' : s}`}><b className="num">{by(s).length}</b><span>{s === 'NotYet' && !pastCutoff ? `Due by ${short(nextDue)}` : LABEL[s]}</span></div>
       ))}
     </div>
 
@@ -123,9 +129,9 @@ export function OwnerToday({ me, go }: { me: Me; go: (h: string) => void }) {
         <div className="reg-row label" style={{ minHeight: 40, cursor: 'default' }}><span>Name</span><span>In at</span><span style={{ textAlign: 'right' }}>Mark</span></div>
         {data.people.map((p) => (
           <button key={p.id} className="reg-row" onClick={() => setOpen(p)}>
-            <span className="grow"><span style={{ display: 'block', fontWeight: 600 }}>{p.name}</span><span className="meta">{p.lateReason ? `Said: ${p.lateReason}` : p.designation ?? ''}{p.markedByOwner ? ' · marked by you' : ''}</span></span>
+            <span className="grow"><span style={{ display: 'block', fontWeight: 600 }}>{p.name}</span><span className="meta">{p.lateReason ? `Said: ${p.lateReason}` : p.designation ?? ''}{p.shift?.id ? `${p.lateReason || p.designation ? ' · ' : ''}${p.shift.name}` : ''}{p.markedByOwner ? ' · marked by you' : ''}</span></span>
             <span className="num meta">{short(p.timeIn)}</span>
-            <span className={`pill s-${p.status === 'NotYet' && !pastCutoff ? 'Off' : p.status}`}>{p.status === 'NotYet' && !pastCutoff ? 'Not yet' : LABEL[p.status]}</span>
+            <span className={`pill s-${due(p) ? 'Off' : p.status}`}>{due(p) ? 'Not yet' : LABEL[p.status]}</span>
           </button>
         ))}
       </div>
@@ -229,10 +235,11 @@ export function OwnerSalaries() {
   </>;
 }
 
-interface StaffRow { id: string; name: string; mobile: string; designation: string | null; monthlySalaryMinor: number | null; joiningDate: string | null; active: boolean; mustChangePassword: boolean }
+interface StaffRow { id: string; name: string; mobile: string; designation: string | null; monthlySalaryMinor: number | null; joiningDate: string | null; active: boolean; mustChangePassword: boolean; shiftId: string | null; shiftName: string | null }
+interface ShiftOption { id: string; name: string; hours: string }
 
 export function OwnerStaff() {
-  const { data, error, load } = useLoad<{ people: StaffRow[] }>('/owner/staff');
+  const { data, error, load } = useLoad<{ people: StaffRow[]; shifts: ShiftOption[] }>('/owner/staff');
   const [editing, setEditing] = useState<StaffRow | 'new' | null>(null);
   const [issued, setIssued] = useState<{ name: string; mobile: string; tempPassword: string } | null>(null);
   if (error) return <div className="error">{error}</div>;
@@ -242,11 +249,11 @@ export function OwnerStaff() {
     {data.people.length === 0 && <p className="meta">Nobody yet. Add each person with their mobile number; they sign in on their own phone.</p>}
     {data.people.map((p) => (
       <button key={p.id} className="card row" style={{ textAlign: 'left', opacity: p.active ? 1 : .55 }} onClick={() => setEditing(p)}>
-        <div className="grow"><div style={{ fontWeight: 600 }}>{p.name}</div><div className="meta">{p.designation ?? 'No role'} · {p.mobile}{p.mustChangePassword ? ' · hasn’t signed in yet' : ''}{p.active ? '' : ' · left'}</div></div>
+        <div className="grow"><div style={{ fontWeight: 600 }}>{p.name}</div><div className="meta">{p.designation ?? 'No role'}{p.shiftName ? ` · ${p.shiftName}` : ''} · {p.mobile}{p.mustChangePassword ? ' · hasn’t signed in yet' : ''}{p.active ? '' : ' · left'}</div></div>
         <span className="num">{p.monthlySalaryMinor != null ? rupees(p.monthlySalaryMinor) : 'No salary'}</span>
       </button>
     ))}
-    {editing && <StaffForm person={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={(i) => { setEditing(null); if (i) setIssued(i); load(); }} />}
+    {editing && <StaffForm person={editing === 'new' ? null : editing} shifts={data.shifts ?? []} onClose={() => setEditing(null)} onSaved={(i) => { setEditing(null); if (i) setIssued(i); load(); }} />}
     {issued && (
       <Sheet title={`Give ${issued.name.split(' ')[0]} this sign-in`} onClose={() => setIssued(null)}>
         <div className="card stack">
@@ -260,11 +267,13 @@ export function OwnerStaff() {
   </>;
 }
 
-function StaffForm({ person, onClose, onSaved }: { person: StaffRow | null; onClose: () => void; onSaved: (issued?: { name: string; mobile: string; tempPassword: string }) => void }) {
-  const [f, setF] = useState({ name: person?.name ?? '', mobile: person?.mobile ?? '', designation: person?.designation ?? '', salary: person?.monthlySalaryMinor != null ? String(person.monthlySalaryMinor / 100) : '', joiningDate: person?.joiningDate ?? '' });
+function StaffForm({ person, shifts, onClose, onSaved }: { person: StaffRow | null; shifts: ShiftOption[]; onClose: () => void; onSaved: (issued?: { name: string; mobile: string; tempPassword: string }) => void }) {
+  const [f, setF] = useState({ name: person?.name ?? '', mobile: person?.mobile ?? '', designation: person?.designation ?? '', salary: person?.monthlySalaryMinor != null ? String(person.monthlySalaryMinor / 100) : '', joiningDate: person?.joiningDate ?? '',
+    shiftId: person?.shiftId ?? '' });
   const [error, setError] = useState('');
-  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
-  const body = () => ({ name: f.name, mobile: f.mobile, designation: f.designation || undefined, monthlySalaryRupees: f.salary ? Math.round(Number(f.salary)) : undefined, joiningDate: f.joiningDate || undefined });
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
+  const body = () => ({ name: f.name, mobile: f.mobile, designation: f.designation || undefined, monthlySalaryRupees: f.salary ? Math.round(Number(f.salary)) : undefined, joiningDate: f.joiningDate || undefined,
+    ...(shifts.length ? { shiftId: f.shiftId || null } : {}) });
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setError('');
     try {
@@ -282,6 +291,13 @@ function StaffForm({ person, onClose, onSaved }: { person: StaffRow | null; onCl
         <label className="field"><span>Role (optional)</span><input id="staffRole" value={f.designation} onChange={set('designation')} placeholder="Sales, Cashier, Tailor…" /></label>
         <label className="field"><span>Monthly salary in rupees</span><input id="staffSalary" value={f.salary} onChange={set('salary')} inputMode="numeric" placeholder="14000" /></label>
         <label className="field"><span>Joined on</span><input id="staffJoined" type="date" value={f.joiningDate} onChange={set('joiningDate')} /></label>
+        {shifts.length > 0 && <label className="field"><span>Shift</span>
+          <select id="staffShift" value={f.shiftId} onChange={set('shiftId')}>
+            <option value="">Main shift</option>
+            {shifts.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.hours})</option>)}
+          </select>
+        </label>}
+        {person && f.shiftId !== (person.shiftId ?? '') && <p className="meta" style={{ margin: 0 }}>Late and overtime this month (and any month without saved payslips) will follow the new shift.</p>}
         {error && <div className="error">{error}</div>}
         <button className="btn">{person ? 'Save' : 'Add and get sign-in'}</button>
         {person && <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -330,7 +346,7 @@ export function OwnerSettings({ me, onSaved }: { me: Me; onSaved: () => void }) 
       <h2>Your shop</h2>
       <label className="field"><span>Business name</span><input id="bizName" value={f.name} onChange={set('name')} /></label>
       <div className="row">
-        <label className="field grow"><span>Shift starts</span><input id="shiftStart" type="time" value={f.shiftStart} onChange={set('shiftStart')} /></label>
+        <label className="field grow"><span>Main shift starts</span><input id="shiftStart" type="time" value={f.shiftStart} onChange={set('shiftStart')} /></label>
         <label className="field grow"><span>Late after (minutes)</span><input id="grace" inputMode="numeric" value={f.graceMinutes} onChange={set('graceMinutes')} /></label>
       </div>
       <div className="row">
@@ -344,6 +360,7 @@ export function OwnerSettings({ me, onSaved }: { me: Me; onSaved: () => void }) 
       <p className="meta" style={{ margin: 0 }}>Shift length is In to Out, lunch included. Staying 30 minutes or more past it is overtime, counted in 15-minute steps. Any work on the weekly off or a holiday is all overtime. Saved payslips don’t change.</p>
       <button className="btn">Save</button>
     </form>
+    <ShiftsCard graceMinutes={b.graceMinutes} />
     <LeaveTypesCard />
     <HolidaysCard />
     <OwnerBilling />

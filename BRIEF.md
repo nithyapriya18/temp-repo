@@ -90,6 +90,14 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   own phone time is kept, the audit log says "In 10:30 → 09:30; Out added 20:30 (reason)", staff see "set by owner"
   on My day, and Excel's Punches sheet has Fixed by / Punched on phone at / Why fixed. Locked once that month's
   payslip is saved. Demo: Ravi's Out on one day last month was added by the owner. 183 tests.
+- 3 Dec (night build, round 16): shifts. Settings → Shifts: besides the main shift (start + length in "Your shop"),
+  the owner adds named shifts (Evening 14:00 for 8h; up to 10; each must end by midnight) and picks each person's
+  shift under Staff. Late (shift start + the same grace), overtime (past their own shift length) and the overtime
+  hourly rate all follow the person's shift. Today shows each person's own "late after" and only lists someone as
+  "not in yet" after their own cut-off; staff My day says "Evening shift starts at 14:00, ends 22:00". Removing a
+  shift moves its people back to the main shift. Saved payslips don't change. Audited; Excel has a Shift column on
+  Staff and a Shifts sheet. Demo: Imran works the Evening shift (12:00–21:00). 195 tests. Night shifts (past
+  midnight) are not supported yet.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

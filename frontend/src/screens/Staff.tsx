@@ -6,7 +6,7 @@ import { StaffAdvances } from './Advances';
 import { StaffClaims } from './Claims';
 import { StaffLeaves } from './Leaves';
 
-interface Today { date: string; now: string; shiftStart: string; graceMinutes: number; radiusMeters: number; hasLocation: boolean; businessName: string;
+interface Today { date: string; now: string; shiftStart: string; shiftName?: string | null; shiftEnd?: string; graceMinutes: number; radiusMeters: number; hasLocation: boolean; businessName: string;
   punches: Record<string, { time: string; distance: number | null; fixedByOwner?: boolean }>; next: 'In' | 'LunchOut' | 'LunchIn' | 'Out' | null; mark: string | null; markHalf?: boolean;
   holiday: string | null; nextHoliday: { date: string; name: string } | null }
 
@@ -51,7 +51,7 @@ export function StaffHome({ me }: { me: Me }) {
   const halfLeave = t.mark === 'Leave' && Boolean(t.markHalf);
   const offToday = (t.mark === 'Leave' && !halfLeave) || t.mark === 'Off';
   const lateLine = halfLeave ? 'Half day of leave today. Punch in for the half you work.'
-    : !inTime && now > t.shiftStart ? `Shift started at ${short(t.shiftStart)}` : `Shift starts at ${short(t.shiftStart)}`;
+    : `${t.shiftName ? (/shift$/i.test(t.shiftName) ? t.shiftName : `${t.shiftName} shift`) : 'Shift'} ${!inTime && now > t.shiftStart ? 'started' : 'starts'} at ${short(t.shiftStart)}${t.shiftName && t.shiftEnd ? `, ends ${short(t.shiftEnd)}` : ''}`;
 
   return <>
     <div className="top"><div><div className="meta">{dayName(t.date)}</div><div className="meta">{t.businessName}</div></div></div>

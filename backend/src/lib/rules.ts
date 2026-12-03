@@ -18,6 +18,36 @@ export const addMinutes = (hhmm: string, minutes: number) => {
 
 export const isLate = (timeIn: string, shiftStart: string, graceMinutes: number) => timeIn > addMinutes(shiftStart, graceMinutes);
 
+// ---- Shifts ----
+/** The shift someone works: a named one, or the business's main shift (id null). */
+export type ShiftTimes = { id: string | null; name: string; start: string; minutes: number };
+export const MAIN_SHIFT_NAME = 'Main shift';
+
+/** The person's shift. An unknown or missing shiftId falls back to the main shift, so nobody is ever without one. */
+export function shiftOf(b: { shiftStart: string; shiftMinutes: number }, shiftId: string | null | undefined,
+  shifts: { id: string; name: string; start: string; minutes: number }[]): ShiftTimes {
+  const s = shiftId ? shifts.find((x) => x.id === shiftId) : undefined;
+  return s ? { id: s.id, name: s.name, start: s.start, minutes: s.minutes } : { id: null, name: MAIN_SHIFT_NAME, start: b.shiftStart, minutes: b.shiftMinutes };
+}
+
+const toMinutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+/** Why a shift can't be saved, or null. Same length rules as the main shift; it has to end by midnight. */
+export function shiftProblem(s: { name: string; start: string; minutes: number }): string | null {
+  const name = s.name.trim();
+  if (name.length < 2 || name.length > 30) return 'Give the shift a short name, like Morning or Evening.';
+  if (name.toLowerCase() === MAIN_SHIFT_NAME.toLowerCase()) return 'That name is taken by your main shift. Pick another, like Morning.';
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.start)) return 'Start time should look like 09:30.';
+  if (!Number.isInteger(s.minutes) || s.minutes < 4 * 60) return 'A shift is at least 4 hours.';
+  if (s.minutes > 16 * 60) return 'A shift is at most 16 hours.';
+  if (s.minutes % 15) return 'Shift length goes in steps of 15 minutes.';
+  if (toMinutes(s.start) + s.minutes > 24 * 60) return 'A shift has to end by midnight. Shifts that run past midnight aren’t supported yet.';
+  return null;
+}
+
+/** "14:00–22:00" (end = start + length). */
+export const shiftHoursText = (s: { start: string; minutes: number }) => `${s.start}–${addMinutes(s.start, s.minutes)}`;
+
 export const weekday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
 
 /** A YYYY-MM-DD that is a day on the calendar (not 31 Nov or 30 Feb), in years 1900 to 2099. */
