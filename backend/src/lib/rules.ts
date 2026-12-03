@@ -19,6 +19,17 @@ export const isLate = (timeIn: string, shiftStart: string, graceMinutes: number)
 
 export const weekday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
 
+/** A YYYY-MM-DD that is a day on the calendar (not 31 Nov or 30 Feb), in years 1900 to 2099. */
+export function isRealDate(s: string): boolean {
+  const m = /^(19|20)\d\d-(\d\d)-(\d\d)$/.exec(s);
+  if (!m) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+/** A YYYY-MM with a month from 01 to 12, in years 1900 to 2099. */
+export const isRealMonth = (s: string) => /^(19|20)\d\d-(0[1-9]|1[0-2])$/.test(s);
+
 export function datesOfMonth(month: string): string[] {
   const [y, m] = month.split('-').map(Number);
   const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -205,6 +216,34 @@ export function monthsOf(from: string, to: string): string[] {
   const out: string[] = [];
   for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = nextMonth(m)) out.push(m);
   return out;
+}
+
+// ---- Expense claims -----------------------------------------------------------------------------------------
+// A bill staff paid for the business. Approved claims are added to the next salary still open.
+
+export const CLAIM_CATEGORIES = ['Travel', 'Fuel', 'Food', 'Supplies', 'Phone', 'Other'] as const;
+/** How far back a bill can be claimed. */
+export const CLAIM_MAX_AGE_DAYS = 90;
+export const CLAIM_MAX_RUPEES = 100_000;
+
+/** Why a claim can't be sent, or null when it can. */
+export function claimProblem(c: { spentOn: string; amountRupees: number }, today: string): string | null {
+  if (!Number.isFinite(c.amountRupees) || c.amountRupees < 1) return 'Enter the amount on the bill.';
+  if (c.amountRupees > CLAIM_MAX_RUPEES) return `Claims above ${rupees(CLAIM_MAX_RUPEES * 100)} need a word with the owner first.`;
+  if (c.spentOn > today) return 'The bill date can’t be in the future.';
+  if (c.spentOn < addDays(today, -CLAIM_MAX_AGE_DAYS)) return `Bills older than ${CLAIM_MAX_AGE_DAYS} days can’t be claimed here. Talk to the owner.`;
+  return null;
+}
+
+/**
+ * The salary month an approved claim is paid with: the earliest month not yet saved, starting from last month
+ * (its salary is usually paid in the first days of this month), never before the person joined.
+ */
+export function claimPayMonth(today: string, joiningDate: string | null | undefined, latestSavedMonth: string | null | undefined): string {
+  let m = nextMonth(today.slice(0, 7), -1);
+  if (joiningDate && joiningDate.slice(0, 7) > m) m = joiningDate.slice(0, 7);
+  if (latestSavedMonth && latestSavedMonth >= m) m = nextMonth(latestSavedMonth);
+  return m;
 }
 
 const EARTH_RADIUS_METERS = 6_371_000;

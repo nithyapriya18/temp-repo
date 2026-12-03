@@ -3,6 +3,7 @@ import type { Me } from '../App';
 import { api, ApiError, dayName, LABEL, monthName, readLocation, rupees, short } from '../api';
 import { Icon, Sheet, ThemeSwitch } from '../ui';
 import { StaffAdvances } from './Advances';
+import { StaffClaims } from './Claims';
 import { StaffLeaves } from './Leaves';
 
 interface Today { date: string; now: string; shiftStart: string; graceMinutes: number; radiusMeters: number; hasLocation: boolean; businessName: string;
@@ -137,6 +138,7 @@ export function StaffPay() {
     </div>
     <StaffLeaves />
     <StaffAdvances />
+    <StaffClaims />
     <div className="stack">
       <h2>Payslips</h2>
       {p.payslips.length === 0 && <p className="meta" style={{ margin: 0 }}>Your payslips appear here once the owner sends them.</p>}

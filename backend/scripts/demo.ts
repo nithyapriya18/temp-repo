@@ -1,4 +1,5 @@
 // A clearly labelled DEMO shop for local testing only: "Demo Textiles". Never run against live.
+import { crc32, deflateSync } from 'node:zlib';
 import { hashPassword } from '../src/lib/auth.js';
 import { prisma } from '../src/lib/db.js';
 import { ensureLeaveTypes, writeLeaveMarks } from '../src/lib/leaves.js';
@@ -53,5 +54,45 @@ const priya = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, na
 const soon = leaveWorkingDays(addDays(today, 5), addDays(today, 12), b.weeklyOff).slice(0, 2).filter((d, _, all) => d.slice(0, 4) === all[0].slice(0, 4));
 await prisma.leaveRequest.create({ data: { businessId: b.id, userId: priya.id, leaveTypeId: type('Sick').id, fromDate: soon[0], toDate: soon[1], days: soon.length,
   reason: 'Minor surgery, doctor says two days rest', status: 'Requested', requestedBy: 'Staff' } });
+// Expense claims: one approved and going with last month's salary, two waiting (one with a bill photo), one paid in
+// cash, one turned down.
+const bill = demoBillPng();
+const claim = async (who: string, data: { spentOn: string; category: string; rupees: number; note: string; status: string; payMonth?: string; paidInCash?: boolean; decisionNote?: string; photo?: boolean }) => {
+  const u = await prisma.user.findFirstOrThrow({ where: { businessId: b.id, name: who } });
+  await prisma.expenseClaim.create({ data: { businessId: b.id, userId: u.id, spentOn: data.spentOn, category: data.category, amountMinor: data.rupees * 100, note: data.note, status: data.status,
+    payMonth: data.payMonth ?? null, paidInCash: data.paidInCash ?? false, decisionNote: data.decisionNote ?? null, decidedByUserId: data.status === 'Requested' ? null : owner.id,
+    photo: data.photo ? new Uint8Array(bill) : null, photoType: data.photo ? 'image/png' : null } });
+};
+await claim('Kiran Desai', { spentOn: prevWork[17], category: 'Fuel', rupees: 450, note: 'Petrol for deliveries in Jayanagar', status: 'Approved', payMonth: prevMonth, photo: true });
+await claim('Faisal Khan', { spentOn: addDays(today, -1), category: 'Supplies', rupees: 1280, note: 'Thread and buttons for the wedding order', status: 'Requested', photo: true });
+await claim('Arjun Gowda', { spentOn: addDays(today, -2), category: 'Travel', rupees: 180, note: 'Auto to the transport office for a parcel', status: 'Requested' });
+await claim('Sunita Rao', { spentOn: prevWork[5], category: 'Phone', rupees: 299, note: 'Shop phone recharge', status: 'Paid', paidInCash: true });
+await claim('Ravi Kumar', { spentOn: prevWork[12], category: 'Food', rupees: 350, note: 'Lunch with a customer', status: 'Rejected', decisionNote: 'Lunch isn’t covered. Ask me first next time.' });
+
 console.log('Demo shop ready. Owner: 9000000001 / demo-pass-123. Staff: 9000000002 to 9000000009, same password.');
 await prisma.$disconnect();
+
+/** A plain drawn "receipt" (white paper, grey text lines, a darker total line) as a small PNG, so the demo has a bill photo. */
+function demoBillPng(): Buffer {
+  const w = 240, h = 340;
+  const rows: Buffer[] = [];
+  for (let y = 0; y < h; y++) {
+    const row = Buffer.alloc(1 + w * 3, 0);
+    for (let x = 0; x < w; x++) {
+      const paper = x >= 20 && x < w - 20 && y >= 10 && y < h - 10;
+      const line = paper && x >= 40 && ((y >= 40 && y < 52 && x < 200) || (y % 26 < 6 && y > 80 && y < 260 && x < 120 + ((y * 7) % 70)));
+      const total = paper && y >= 286 && y < 300 && x >= 120 && x < 200;
+      const v = total ? 40 : line ? 150 : paper ? 252 : 205;
+      row.fill(v, 1 + x * 3, 4 + x * 3);
+    }
+    rows.push(row);
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body) >>> 0);
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
+}

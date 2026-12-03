@@ -226,5 +226,14 @@ describe('leaves, end to end', () => {
     expect(leaves.filter((l) => l.status === 'Requested')).toHaveLength(1);
     const unpaid = leaves.find((l) => l.leaveType.name === 'Unpaid')!;
     expect(await prisma.dayMark.count({ where: { leaveRequestId: unpaid.id, status: 'Leave' } })).toBe(1);
+    // Expense claims: one going with last month's salary, two waiting, one paid in cash, one turned down; the bill photo is a real PNG.
+    const claims = await prisma.expenseClaim.findMany({ where: { businessId: b.id } });
+    expect(claims.map((c) => c.status).sort()).toEqual(['Approved', 'Paid', 'Rejected', 'Requested', 'Requested']);
+    const { parsePhoto } = await import('../src/lib/claims.js');
+    const withPhoto = claims.find((c) => c.photo)!;
+    expect(parsePhoto(`data:image/png;base64,${Buffer.from(withPhoto.photo!).toString('base64')}`)).toMatchObject({ type: 'image/png' });
+    const { salaries } = await import('../src/lib/service.js');
+    const prevMonth = claims.find((c) => c.status === 'Approved')!.payMonth!;
+    expect((await salaries(b, prevMonth)).find((r) => r.name === 'Kiran Desai')!.reimbursementMinor).toBe(45_000);
   }, 60_000);
 });

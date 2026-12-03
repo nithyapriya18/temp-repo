@@ -2,6 +2,7 @@
 import type { Business, User } from '@prisma/client';
 import { prisma } from './db.js';
 import { activeAdvancesByUser } from './advances.js';
+import { claimsForMonth } from './claims.js';
 import { defaultType, ensureLeaveTypes, leaveUsed } from './leaves.js';
 import { advanceDeductions, computePay, datesOfMonth, dayStatus, leaveLeft, todayIst, type DayStatus } from './rules.js';
 
@@ -76,7 +77,8 @@ export async function salaries(b: Business, month: string) {
   const last = datesOfMonth(month).at(-1)!;
   // Only people employed in that month (joined on or before its last day).
   const users = await prisma.user.findMany({ where: { businessId: b.id, role: 'Staff', active: true, monthlySalaryMinor: { not: null }, OR: [{ joiningDate: null }, { joiningDate: { lte: last } }] }, orderBy: { name: 'asc' } });
-  const [days, slips, advances] = await Promise.all([monthDays(b, users, month), prisma.payslip.findMany({ where: { businessId: b.id, month } }), activeAdvancesByUser(b.id)]);
+  const [days, slips, advances, claims] = await Promise.all([monthDays(b, users, month), prisma.payslip.findMany({ where: { businessId: b.id, month } }),
+    activeAdvancesByUser(b.id), claimsForMonth(b.id, month)]);
   const rows = [];
   for (const u of users) {
     const slip = slips.find((s) => s.userId === u.id && s.status === 'Released');
@@ -84,14 +86,18 @@ export async function salaries(b: Business, month: string) {
     if (slip) {
       rows.push({ ...common, grossMinor: slip.grossMinor, workingDays: slip.workingDays, paidDays: slip.paidDays, unpaidDays: slip.unpaidDays,
         unpaidDeductionMinor: slip.unpaidDeductionMinor, professionalTaxMinor: slip.professionalTaxMinor, advanceDeductionMinor: slip.advanceDeductionMinor,
-        advanceLines: [] as { advanceId: string; amountMinor: number }[], netMinor: slip.netMinor });
+        advanceLines: [] as { advanceId: string; amountMinor: number }[], reimbursementMinor: slip.reimbursementMinor,
+        claimLines: [] as { claimId: string; amountMinor: number }[], netMinor: slip.netMinor });
       continue;
     }
     const pay = await payFor(b, u, month, days.get(u.id)!);
+    // Advance repayments come only out of earned pay; claims are the person's own money and are always paid in full.
     const adv = advanceDeductions(advances.get(u.id) ?? [], month, pay.netMinor);
+    const claimLines = claims.get(u.id) ?? [];
+    const reimbursementMinor = claimLines.reduce((s, c) => s + c.amountMinor, 0);
     rows.push({ ...common, grossMinor: pay.grossMinor, workingDays: pay.workingDays, paidDays: pay.paidDays, unpaidDays: pay.unpaidDays,
       unpaidDeductionMinor: pay.unpaidDeductionMinor, professionalTaxMinor: pay.professionalTaxMinor, advanceDeductionMinor: adv.totalMinor,
-      advanceLines: adv.lines, netMinor: pay.netMinor - adv.totalMinor });
+      advanceLines: adv.lines, reimbursementMinor, claimLines, netMinor: pay.netMinor - adv.totalMinor + reimbursementMinor });
   }
   return rows;
 }

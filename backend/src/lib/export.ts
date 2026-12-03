@@ -5,13 +5,15 @@ import type { Response } from 'express';
 import { prisma } from './db.js';
 
 export async function exportWorkbook(res: Response, b: Business) {
-  const [users, punches, marks, slips, advances, leaves] = await Promise.all([
+  const [users, punches, marks, slips, advances, leaves, claims] = await Promise.all([
     prisma.user.findMany({ where: { businessId: b.id }, orderBy: { name: 'asc' } }),
     prisma.punch.findMany({ where: { businessId: b.id }, orderBy: [{ date: 'asc' }, { time: 'asc' }] }),
     prisma.dayMark.findMany({ where: { businessId: b.id }, orderBy: { date: 'asc' } }),
     prisma.payslip.findMany({ where: { businessId: b.id }, orderBy: { month: 'asc' } }),
     prisma.advance.findMany({ where: { businessId: b.id }, include: { repayments: true }, orderBy: { createdAt: 'asc' } }),
     prisma.leaveRequest.findMany({ where: { businessId: b.id }, include: { leaveType: true }, orderBy: { fromDate: 'asc' } }),
+    prisma.expenseClaim.findMany({ where: { businessId: b.id, status: { not: 'Withdrawn' } }, select: { userId: true, spentOn: true, category: true, amountMinor: true, note: true, photoType: true,
+      status: true, payMonth: true, paidInCash: true, decisionNote: true }, orderBy: { spentOn: 'asc' } }),
   ]);
   const name = new Map(users.map((u) => [u.id, u.name]));
   const wb = new ExcelJS.Workbook();
@@ -26,8 +28,8 @@ export async function exportWorkbook(res: Response, b: Business) {
   sheet('Punches', ['Date', 'Name', 'Step', 'Time', 'Metres from shop', 'Late reason'],
     punches.map((p) => [p.date, name.get(p.userId), p.kind, p.time, p.distanceMeters ?? '', p.lateReason ?? '']));
   sheet('Owner marks', ['Date', 'Name', 'Mark', 'Note', 'Marked by'], marks.map((m) => [m.date, name.get(m.userId), m.status, m.note ?? '', name.get(m.byUserId) ?? '']));
-  sheet('Payslips', ['Month', 'Name', 'Gross (Rs)', 'Paid days', 'Unpaid days', 'Unpaid cut (Rs)', 'Prof. tax (Rs)', 'Advance repaid (Rs)', 'Net (Rs)', 'Status'],
-    slips.map((s) => [s.month, name.get(s.userId), s.grossMinor / 100, s.paidDays, s.unpaidDays, s.unpaidDeductionMinor / 100, s.professionalTaxMinor / 100, s.advanceDeductionMinor / 100, s.netMinor / 100, s.status]));
+  sheet('Payslips', ['Month', 'Name', 'Gross (Rs)', 'Paid days', 'Unpaid days', 'Unpaid cut (Rs)', 'Prof. tax (Rs)', 'Advance repaid (Rs)', 'Claims paid back (Rs)', 'Net (Rs)', 'Status'],
+    slips.map((s) => [s.month, name.get(s.userId), s.grossMinor / 100, s.paidDays, s.unpaidDays, s.unpaidDeductionMinor / 100, s.professionalTaxMinor / 100, s.advanceDeductionMinor / 100, s.reimbursementMinor / 100, s.netMinor / 100, s.status]));
   sheet('Advances', ['Name', 'Amount (Rs)', 'Monthly repayment (Rs)', 'From month', 'Reason', 'Status', 'Asked by', 'Given on', 'Repaid (Rs)', 'Balance (Rs)'],
     advances.map((a) => { const repaid = a.repayments.reduce((s, r) => s + r.amountMinor, 0);
       return [name.get(a.userId), a.amountMinor / 100, a.monthlyRepayMinor / 100, a.startMonth, a.reason ?? '', a.status, a.requestedBy, a.givenOn ?? '', repaid / 100, a.status === 'Active' ? (a.amountMinor - repaid) / 100 : 0]; }));
@@ -35,6 +37,9 @@ export async function exportWorkbook(res: Response, b: Business) {
     advances.flatMap((a) => a.repayments.map((r) => [r.month, name.get(a.userId), r.amountMinor / 100])));
   sheet('Leave', ['Name', 'Type', 'Paid type', 'From', 'To', 'Working days', 'Reason', 'Status', 'Asked by', 'Owner note'],
     leaves.map((l) => [name.get(l.userId), l.leaveType.name, l.leaveType.paid ? 'Yes' : 'No', l.fromDate, l.toDate, l.days, l.reason ?? '', l.status, l.requestedBy, l.decisionNote ?? '']));
+  sheet('Expense claims', ['Bill date', 'Name', 'Type', 'Amount (Rs)', 'Note', 'Bill photo', 'Status', 'Paid with', 'Owner note'],
+    claims.map((c) => [c.spentOn, name.get(c.userId), c.category, c.amountMinor / 100, c.note ?? '', c.photoType ? 'Yes' : 'No', c.status,
+      c.paidInCash ? 'Cash' : c.payMonth ? `${c.payMonth} salary` : '', c.decisionNote ?? '']));
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', `attachment; filename="Roll-Call-${b.name.replace(/[^\w]+/g, '-')}.xlsx"`);
   await wb.xlsx.write(res);

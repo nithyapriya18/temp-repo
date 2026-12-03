@@ -5,9 +5,11 @@ import { need } from '../lib/auth.js';
 import { advanceView } from '../lib/advances.js';
 import { audit, prisma } from '../lib/db.js';
 import { balances, cancelLeave, checkLeave, LeaveError, leaveView } from '../lib/leaves.js';
-import { addDays, checkPlace, isLate, leaveRangeProblem, nextMonth, rupees, timeNowIst, todayIst } from '../lib/rules.js';
+import { claimListSelect, claimView, parsePhoto, sendPhoto } from '../lib/claims.js';
+import { addDays, checkPlace, CLAIM_CATEGORIES, CLAIM_MAX_AGE_DAYS, claimProblem, isLate, leaveRangeProblem, nextMonth, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { sendPayslip } from '../lib/payslip.js';
 import { business, monthDays, payFor } from '../lib/service.js';
+import { isoDate } from '../lib/validate.js';
 
 export const staff = Router();
 staff.use(need('Staff'));
@@ -88,7 +90,7 @@ staff.get('/leaves', async (req, res) => {
 });
 
 staff.post('/leaves', async (req, res) => {
-  const body = z.object({ leaveTypeId: z.string(), fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reason: z.string().trim().min(3).max(120) }).safeParse(req.body);
+  const body = z.object({ leaveTypeId: z.string(), fromDate: isoDate, toDate: isoDate, reason: z.string().trim().min(3).max(120) }).safeParse(req.body);
   if (!body.success) return res.status(400).json({ error: 'Pick the leave type, the days, and say why.' });
   const { fromDate, toDate } = body.data;
   // Leave can be asked for up to 7 days back (a sick day you couldn't ask for in time), not earlier.
@@ -121,6 +123,43 @@ staff.post('/leaves/:id/cancel', async (req, res) => {
   }
   await audit(r.businessId, req.user!.id, 'leave.cancel', `${r.leaveType.name} ${r.fromDate} to ${r.toDate}`);
   res.json({ ok: true });
+});
+
+// ---- Expense claims ----
+staff.get('/claims', async (req, res) => {
+  const list = await prisma.expenseClaim.findMany({ where: { userId: req.user!.id, status: { not: 'Withdrawn' } }, select: claimListSelect, orderBy: { createdAt: 'desc' }, take: 50 });
+  const views = list.map(claimView);
+  res.json({ today: todayIst(), categories: CLAIM_CATEGORIES, maxAgeDays: CLAIM_MAX_AGE_DAYS, claims: views,
+    waitingMinor: views.filter((c) => c.status === 'Requested').reduce((s, c) => s + c.amountMinor, 0),
+    comingMinor: views.filter((c) => c.status === 'Approved').reduce((s, c) => s + c.amountMinor, 0) });
+});
+
+staff.post('/claims', async (req, res) => {
+  const body = z.object({ spentOn: isoDate, category: z.enum(CLAIM_CATEGORIES), amountRupees: z.number().int(),
+    note: z.string().trim().min(3).max(120), photo: z.string().max(2_100_000).optional() }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Enter the amount, the date on the bill, what it was for, and a short note.' });
+  const problem = claimProblem(body.data, todayIst());
+  if (problem) return res.status(400).json({ error: problem });
+  const photo = body.data.photo ? parsePhoto(body.data.photo) : null;
+  if (photo && 'error' in photo) return res.status(400).json({ error: photo.error });
+  const c = await prisma.expenseClaim.create({ data: { businessId: req.user!.businessId, userId: req.user!.id, spentOn: body.data.spentOn, category: body.data.category,
+    amountMinor: body.data.amountRupees * 100, note: body.data.note, photo: photo ? new Uint8Array(photo.bytes) : null, photoType: photo?.type ?? null, status: 'Requested' }, select: { id: true } });
+  await audit(req.user!.businessId, req.user!.id, 'claim.request', `${body.data.category} ${rupees(body.data.amountRupees * 100)} (${body.data.spentOn})${photo ? ' with bill photo' : ''}: ${body.data.note}`);
+  res.status(201).json({ id: c.id });
+});
+
+/** Staff can take back a claim the owner hasn't answered yet. */
+staff.post('/claims/:id/withdraw', async (req, res) => {
+  const n = await prisma.expenseClaim.updateMany({ where: { id: req.params.id, userId: req.user!.id, status: 'Requested' }, data: { status: 'Withdrawn' } });
+  if (!n.count) return res.status(409).json({ error: 'The owner has already answered this claim.' });
+  await audit(req.user!.businessId, req.user!.id, 'claim.withdraw', req.params.id);
+  res.json({ ok: true });
+});
+
+staff.get('/claims/:id/photo', async (req, res) => {
+  const c = await prisma.expenseClaim.findFirst({ where: { id: req.params.id, userId: req.user!.id }, select: { photo: true, photoType: true } });
+  if (!c?.photo || !c.photoType) return res.status(404).json({ error: 'No bill photo for this claim.' });
+  sendPhoto(res, c.photo, c.photoType);
 });
 
 staff.get('/payslips/:id.pdf', async (req, res) => {

@@ -5,16 +5,16 @@ import { hashPassword, need, tempPassword } from '../lib/auth.js';
 import { audit, prisma } from '../lib/db.js';
 import { exportWorkbook } from '../lib/export.js';
 import { sendPayslip } from '../lib/payslip.js';
+import type { Prisma } from '@prisma/client';
 import { advanceView } from '../lib/advances.js';
+import { claimListSelect, claimView, payMonthFor, sendPhoto } from '../lib/claims.js';
 import { balances, cancelLeave, checkLeave, ensureLeaveTypes, LeaveError, leaveView, overBalance, writeLeaveMarks } from '../lib/leaves.js';
 import { addMinutes, leaveRangeProblem, MARKS, nextMonth, normaliseMobile, rupees, timeNowIst, todayIst } from '../lib/rules.js';
 import { business, dayBoard, monthDays, salaries } from '../lib/service.js';
+import { isoDate, isoMonth } from '../lib/validate.js';
 
 export const owner = Router();
 owner.use(need('Owner'));
-
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const isoMonth = z.string().regex(/^\d{4}-\d{2}$/);
 
 owner.get('/today', async (req, res) => {
   const date = isoDate.safeParse(req.query.date).data ?? todayIst();
@@ -105,21 +105,86 @@ owner.post('/salaries/release', async (req, res) => {
   const b = await business(req.user!.businessId);
   const rows = (await salaries(b, body.data.month)).filter((r) => body.data.userIds.includes(r.userId) && !r.released);
   const month = body.data.month;
+  let done = 0;
   for (const r of rows) {
     const data = { grossMinor: r.grossMinor, workingDays: r.workingDays, paidDays: r.paidDays, unpaidDays: r.unpaidDays, unpaidDeductionMinor: r.unpaidDeductionMinor,
-      professionalTaxMinor: r.professionalTaxMinor, advanceDeductionMinor: r.advanceDeductionMinor, netMinor: r.netMinor, status: 'Released', releasedAt: new Date() };
-    // The payslip and the advance repayments it takes are saved together, or not at all.
-    await prisma.$transaction(async (tx) => {
+      professionalTaxMinor: r.professionalTaxMinor, advanceDeductionMinor: r.advanceDeductionMinor, reimbursementMinor: r.reimbursementMinor, netMinor: r.netMinor, status: 'Released', releasedAt: new Date() };
+    // The payslip, the advance repayments it takes and the claims it pays back are saved together, or not at all.
+    try { await prisma.$transaction(async (tx) => {
       const slip = await tx.payslip.upsert({ where: { userId_month: { userId: r.userId, month } }, create: { ...data, businessId: b.id, userId: r.userId, month }, update: data });
       for (const line of r.advanceLines) {
         await tx.advanceRepayment.create({ data: { advanceId: line.advanceId, payslipId: slip.id, month, amountMinor: line.amountMinor } });
         const a = await tx.advance.findUniqueOrThrow({ where: { id: line.advanceId }, include: { repayments: true } });
         if (a.repayments.reduce((s, x) => s + x.amountMinor, 0) >= a.amountMinor) await tx.advance.update({ where: { id: a.id }, data: { status: 'Repaid' } });
       }
-    });
-    await audit(b.id, req.user!.id, 'payslip.release', `${r.name} ${month} ${rupees(r.netMinor)}${r.advanceDeductionMinor ? ` (advance ${rupees(r.advanceDeductionMinor)})` : ''}`);
+      if (r.claimLines.length) {
+        const paid = await tx.expenseClaim.updateMany({ where: { id: { in: r.claimLines.map((c) => c.claimId) }, status: 'Approved', payMonth: month }, data: { status: 'Paid', payslipId: slip.id } });
+        // A claim changed while the salary was being worked out: stop rather than save a payslip with the wrong total.
+        if (paid.count !== r.claimLines.length) throw new ClaimsChanged();
+      }
+    }); } catch (e) {
+      if (e instanceof ClaimsChanged) return res.status(409).json({ error: `${r.name}’s expense claims changed just now. Check the figures and save again.`, released: done });
+      throw e;
+    }
+    done++;
+    await audit(b.id, req.user!.id, 'payslip.release', `${r.name} ${month} ${rupees(r.netMinor)}${r.advanceDeductionMinor ? ` (advance ${rupees(r.advanceDeductionMinor)})` : ''}${r.reimbursementMinor ? ` (claims ${rupees(r.reimbursementMinor)})` : ''}`);
   }
-  res.json({ ok: true, released: rows.length });
+  res.json({ ok: true, released: done });
+});
+
+class ClaimsChanged extends Error {}
+
+// ---- Expense claims ----
+owner.get('/claims', async (req, res) => {
+  const list = await prisma.expenseClaim.findMany({ where: { businessId: req.user!.businessId }, select: { ...claimListSelect, user: { select: { name: true } } },
+    orderBy: [{ createdAt: 'desc' }], take: 300 });
+  const views = list.map(claimView);
+  const approved = views.filter((c) => c.status === 'Approved');
+  res.json({
+    requests: views.filter((c) => c.status === 'Requested').reverse(),
+    approved,
+    done: views.filter((c) => c.status === 'Paid' || c.status === 'Rejected'),
+    toPayMinor: approved.reduce((s, c) => s + c.amountMinor, 0),
+    waitingMinor: views.filter((c) => c.status === 'Requested').reduce((s, c) => s + c.amountMinor, 0),
+  });
+});
+
+owner.get('/claims/:id/photo', async (req, res) => {
+  const c = await prisma.expenseClaim.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId }, select: { photo: true, photoType: true } });
+  if (!c?.photo || !c.photoType) return res.status(404).json({ error: 'No bill photo for this claim.' });
+  sendPhoto(res, c.photo, c.photoType);
+});
+
+/**
+ * Approve (paid back with the next open salary, or marked as already paid in cash) or turn down a claim.
+ * Approving a claim already approved is allowed only to switch it to "paid in cash".
+ */
+owner.post('/claims/:id/decide', async (req, res) => {
+  const body = z.object({ approve: z.boolean(), paidInCash: z.boolean().optional(), note: z.string().trim().max(120).optional() }).safeParse(req.body);
+  if (!body.success) return res.status(400).json({ error: 'Choose to approve or turn down the claim.' });
+  const c = await prisma.expenseClaim.findFirst({ where: { id: req.params.id, businessId: req.user!.businessId }, select: { ...claimListSelect, user: true } });
+  if (!c) return res.status(404).json({ error: 'That claim isn’t there any more.' });
+  const cashNow = body.data.approve && body.data.paidInCash === true;
+  if (!(c.status === 'Requested' || (c.status === 'Approved' && cashNow))) return res.status(409).json({ error: 'This claim has already been answered.' });
+  const who = c.user.name;
+  const what = `${who} ${c.category} ${rupees(c.amountMinor)} (${c.spentOn})`;
+  const answer = (data: Prisma.ExpenseClaimUpdateManyMutationInput) =>
+    prisma.expenseClaim.updateMany({ where: { id: c.id, status: c.status }, data: { ...data, decidedByUserId: req.user!.id, ...(body.data.note ? { decisionNote: body.data.note } : {}) } });
+  let n: { count: number };
+  if (!body.data.approve) {
+    n = await answer({ status: 'Rejected' });
+    if (n.count) await audit(c.businessId, req.user!.id, 'claim.reject', what);
+  } else if (cashNow) {
+    n = await answer({ status: 'Paid', paidInCash: true, payMonth: null });
+    if (n.count) await audit(c.businessId, req.user!.id, 'claim.paid-cash', what);
+  } else {
+    if (c.user.monthlySalaryMinor == null || !c.user.active) return res.status(409).json({ error: `${who} has no monthly salary in Roll Call to add this to. Pay it in cash and mark it so.` });
+    const payMonth = await payMonthFor(c.userId, c.user.joiningDate);
+    n = await answer({ status: 'Approved', payMonth });
+    if (n.count) await audit(c.businessId, req.user!.id, 'claim.approve', `${what}, with ${payMonth} salary`);
+  }
+  if (!n.count) return res.status(409).json({ error: 'This claim has already been answered.' });
+  res.json({ ok: true });
 });
 
 // ---- Advances and loans ----

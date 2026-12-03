@@ -29,6 +29,7 @@ model Business {
   advances Advance[]
   leaveTypes    LeaveType[]
   leaveRequests LeaveRequest[]
+  claims        ExpenseClaim[]
 }
 
 model User {
@@ -52,6 +53,7 @@ model User {
   payslips Payslip[]
   advances Advance[]
   leaves   LeaveRequest[]
+  claims   ExpenseClaim[]
 
   @@index([businessId])
 }
@@ -109,6 +111,8 @@ model Payslip {
   unpaidDeductionMinor Int
   professionalTaxMinor Int
   advanceDeductionMinor Int      @default(0)
+  /// Approved expense claims paid back with this salary (added, not taken off).
+  reimbursementMinor   Int       @default(0)
   netMinor             Int
   status               String    @default("Draft") // Draft | Released
   releasedAt           DateTime?
@@ -116,6 +120,7 @@ model Payslip {
   business   Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
   user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   repayments AdvanceRepayment[]
+  claims     ExpenseClaim[]
 
   @@unique([userId, month])
   @@index([businessId, month])
@@ -196,6 +201,36 @@ model LeaveRequest {
   business  Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   leaveType LeaveType @relation(fields: [leaveTypeId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, status])
+  @@index([userId])
+}
+
+/// A bill a staff member paid for the business. Once approved it is paid back with a month's salary
+/// (or the owner marks it paid in cash). Saving that month's payslip fixes it as Paid.
+model ExpenseClaim {
+  id              String   @id @default(cuid())
+  businessId      String
+  userId          String
+  spentOn         String // YYYY-MM-DD
+  category        String // Travel | Fuel | Food | Supplies | Phone | Other
+  amountMinor     Int
+  note            String?
+  /// Photo of the bill (JPEG, PNG or WebP, shrunk on the phone before upload).
+  photo           Bytes?
+  photoType       String?
+  status          String // Requested | Approved | Rejected | Paid | Withdrawn
+  /// Salary month it is added to (set on approval). Null when paid in cash.
+  payMonth        String?
+  paidInCash      Boolean  @default(false)
+  payslipId       String?
+  decidedByUserId String?
+  decisionNote    String?
+  createdAt       DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payslip  Payslip? @relation(fields: [payslipId], references: [id], onDelete: SetNull)
 
   @@index([businessId, status])
   @@index([userId])

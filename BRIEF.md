@@ -50,6 +50,14 @@ owner Today = 3's "not in yet" card (only after the late cut-off) + 1's tap-to-m
   per working day; paid days past the type's balance and all unpaid leave come off salary. Locked once that month's
   payslip is saved; every action audited; Excel has a Leave sheet. Demo: Sunita (Casual) and Imran (Unpaid) last
   month, Priya has a Sick request waiting. 72 tests. Re-run `npm run demo -w backend` to get the new demo data.
+- 3 Dec (night build, round 6): staff expense claims. Staff add a bill on My pay ("Bills I paid": type, amount,
+  date, what for, photo taken on the phone and shrunk before upload; bills up to 90 days old) and can take it back
+  while it waits. Owner (Salaries tab, bottom) sees the bill photo and chooses: pay back with salary (added on top of
+  take-home in the next month not yet saved, never eaten by advance repayments), "I paid it in cash", or turn down
+  with a note. Saving the payslip fixes the claim as Paid; payslip PDF shows "Expense claims paid back", Excel has an
+  "Expense claims" sheet and a payslip column, WhatsApp message mentions it. Only real JPEG/PNG/WebP photos are kept.
+  Demo: Kiran (approved, on last month's salary), Faisal (waiting, with photo), Arjun (waiting), Sunita (cash),
+  Ravi (turned down). 93 tests.
 - One command: `npm run dev` starts the database, syncs the schema, then the API (with `.env`) and the app on :5174.
   Run `npm run demo -w backend` once in a second terminal for the demo shop.
 - Run locally: `npm run db` (own Postgres on :54341), `npx prisma db push`, `npm run demo -w backend`

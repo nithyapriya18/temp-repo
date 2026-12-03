@@ -3,6 +3,7 @@ import type { Me } from '../App';
 import { api, dayName, LABEL, monthName, readLocation, rupees, short } from '../api';
 import { copy, Icon, Sheet, ThemeSwitch } from '../ui';
 import { OwnerAdvances } from './Advances';
+import { OwnerClaims } from './Claims';
 import { LeaveTypesCard, OwnerLeaves } from './Leaves';
 
 type Status = 'Present' | 'Late' | 'Leave' | 'Absent' | 'Off' | 'NotYet';
@@ -130,7 +131,7 @@ export function OwnerMonth() {
   </>;
 }
 
-interface SalaryRow { userId: string; name: string; mobile: string; monthlyMinor: number; released: boolean; payslipId: string | null; netMinor: number; paidDays: number; unpaidDays: number; unpaidDeductionMinor: number; professionalTaxMinor: number; advanceDeductionMinor: number }
+interface SalaryRow { userId: string; name: string; mobile: string; monthlyMinor: number; released: boolean; payslipId: string | null; netMinor: number; paidDays: number; unpaidDays: number; unpaidDeductionMinor: number; professionalTaxMinor: number; advanceDeductionMinor: number; reimbursementMinor: number }
 
 export function OwnerSalaries() {
   const [month, setMonth] = useState<string | null>(null);
@@ -144,7 +145,7 @@ export function OwnerSalaries() {
     setErr(''); setMsg('');
     try { const r = await api<{ released: number }>('/owner/salaries/release', { month: data.month, userIds: ids }); setMsg(`${r.released} payslip${r.released === 1 ? '' : 's'} saved. Staff can see them under My pay.`); load(); } catch (e) { setErr((e as Error).message); }
   };
-  const waText = (r: SalaryRow) => encodeURIComponent(`Hello ${r.name.split(' ')[0]}, your ${monthName(data.month)} salary from ${data.businessName} is ${rupees(r.netMinor)} (${r.paidDays} paid days${r.unpaidDays ? `, ${r.unpaidDays} unpaid` : ''}). Your payslip is in Roll Call under My pay.`);
+  const waText = (r: SalaryRow) => encodeURIComponent(`Hello ${r.name.split(' ')[0]}, your ${monthName(data.month)} salary from ${data.businessName} is ${rupees(r.netMinor)} (${r.paidDays} paid days${r.unpaidDays ? `, ${r.unpaidDays} unpaid` : ''}${r.reimbursementMinor ? `, including ${rupees(r.reimbursementMinor)} for bills you paid` : ''}). Your payslip is in Roll Call under My pay.`);
   const pending = data.rows.filter((r) => !r.released);
   return <>
     <div className="band stack" style={{ gap: 6, marginTop: -16 }}>
@@ -164,7 +165,7 @@ export function OwnerSalaries() {
       <div key={r.userId} className="card row" style={{ padding: 12 }}>
         <div className="grow">
           <div style={{ fontWeight: 600 }}>{r.name}</div>
-          <div className="meta">{r.paidDays} days paid{r.unpaidDays ? <> · <span style={{ whiteSpace: 'nowrap' }}>{r.unpaidDays} unpaid (−{rupees(r.unpaidDeductionMinor)})</span></> : null}{r.professionalTaxMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PT −{rupees(r.professionalTaxMinor)}</span></> : null}{r.advanceDeductionMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Advance −{rupees(r.advanceDeductionMinor)}</span></> : null}</div>
+          <div className="meta">{r.paidDays} days paid{r.unpaidDays ? <> · <span style={{ whiteSpace: 'nowrap' }}>{r.unpaidDays} unpaid (−{rupees(r.unpaidDeductionMinor)})</span></> : null}{r.professionalTaxMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>PT −{rupees(r.professionalTaxMinor)}</span></> : null}{r.advanceDeductionMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Advance −{rupees(r.advanceDeductionMinor)}</span></> : null}{r.reimbursementMinor ? <> · <span style={{ whiteSpace: 'nowrap' }}>Bills +{rupees(r.reimbursementMinor)}</span></> : null}</div>
         </div>
         <div style={{ textAlign: 'right' }}>
           <div className="num" style={{ fontWeight: 700 }}>{rupees(r.netMinor)}</div>
@@ -178,6 +179,7 @@ export function OwnerSalaries() {
     {data.finished && pending.length > 0 && <button className="btn" onClick={() => release(pending.map((r) => r.userId))}>Save all {pending.length} payslips</button>}
     {data.finished && <p className="meta" style={{ margin: 0 }}>Saving a payslip fixes that month for the person: its days can’t change after. WhatsApp opens a ready message for you to send.</p>}
     <OwnerAdvances onChanged={load} />
+    <OwnerClaims onChanged={load} />
   </>;
 }
 
