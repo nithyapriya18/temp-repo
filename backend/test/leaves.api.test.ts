@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 import EmbeddedPostgres from 'embedded-postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-// A different port range from advances.api.test.ts, since test files run side by side.
-const PORT = 54380 + Math.floor(Math.random() * 9);
+// Its own port block (see advances.api.test.ts), since test files run side by side.
+const PORT = 45380 + Math.floor(Math.random() * 9);
 const dir = mkdtempSync(join(tmpdir(), 'rollcall-leave-test-'));
 const pg = new EmbeddedPostgres({ databaseDir: join(dir, 'pg'), user: 'postgres', password: 'postgres', port: PORT, persistent: false, onLog: () => {} });
 const backend = fileURLToPath(new URL('..', import.meta.url));

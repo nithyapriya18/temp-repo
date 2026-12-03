@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import EmbeddedPostgres from 'embedded-postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-const PORT = 54390 + Math.floor(Math.random() * 9);
+// Test Postgres ports live at 453x0-453x8, below the OS ephemeral range (49152+) that app.listen(0) draws from,
+// and away from the dev database on :54341. Each API suite has its own block of ten.
+const PORT = 45390 + Math.floor(Math.random() * 9);
 const dir = mkdtempSync(join(tmpdir(), 'rollcall-test-'));
 const pg = new EmbeddedPostgres({ databaseDir: join(dir, 'pg'), user: 'postgres', password: 'postgres', port: PORT, persistent: false, onLog: () => {} });
 const backend = fileURLToPath(new URL('..', import.meta.url));

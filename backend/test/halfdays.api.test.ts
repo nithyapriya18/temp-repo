@@ -10,8 +10,8 @@ import EmbeddedPostgres from 'embedded-postgres';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-// Its own port range (advances 5439x, leaves 5438x, claims 5437x, billing 5436x, holidays 5435x).
-const PORT = 54340 + Math.floor(Math.random() * 9);
+// Its own port block (see advances.api.test.ts). It used to be 54340-54348, which includes the dev database's :54341.
+const PORT = 45340 + Math.floor(Math.random() * 9);
 const dir = mkdtempSync(join(tmpdir(), 'rollcall-halfdays-test-'));
 const pg = new EmbeddedPostgres({ databaseDir: join(dir, 'pg'), user: 'postgres', password: 'postgres', port: PORT, persistent: false, onLog: () => {} });
 const backend = fileURLToPath(new URL('..', import.meta.url));
